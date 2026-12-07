@@ -3,7 +3,7 @@
  * @module
  */
 
-import { RequestError } from '@agentclientprotocol/sdk'
+import { RequestError } from '@agentclientprotocol/sdk/unstable'
 
 /** 调用方输入不合法 —— 参数校验失败、未知会话、重叠 prompt 等。 */
 export function invalidParams(detail: string): RequestError {

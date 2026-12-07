@@ -3,7 +3,7 @@
  * @module
  */
 
-import type { ContentBlock, EmbeddedResourceResource } from '@agentclientprotocol/sdk'
+import type { ContentBlock, EmbeddedResourceResource } from '@agentclientprotocol/sdk/unstable'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { EncodedImage, PromptPart } from '../port/types.js'
 

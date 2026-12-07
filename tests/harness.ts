@@ -15,7 +15,7 @@ import {
   ndJsonStream,
   type ClientContext,
   type Stream,
-} from '@agentclientprotocol/sdk'
+} from '@agentclientprotocol/sdk/unstable'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
@@ -56,7 +56,7 @@ import type {
   ReadTextFileResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
-} from '@agentclientprotocol/sdk'
+} from '@agentclientprotocol/sdk/unstable'
 import { AcpSettings } from '../src/composition/settings.js'
 import { SessionListIndex } from '../src/session/list-index.js'
 import { ensurePiAi } from '../src/composition/pi-ai.js'
@@ -548,7 +548,8 @@ export async function createHarness(
   // `elicitation.form` 时才可用。用到征询的用例都要先握手，这里代劳；其余用例
   // 保持原样（自己按需调 initialize）。
   const wantsElicitation = options.elicitation ?? (options.questions === true || options.planMode === true)
-  if (wantsElicitation || options.elicitation === false || options.fsRead === true) {
+  const initialized = wantsElicitation || options.elicitation === false || options.fsRead === true
+  if (initialized) {
     await connection.agent.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {
@@ -560,9 +561,42 @@ export async function createHarness(
     })
   }
 
+  // SDK 2.x 起 agent 侧拒绝握手之前的一切请求（`ACP connection must be initialized
+  // before …`）。真实客户端总是先握手，但大量用例只关心会话本身、从不调
+  // initialize。这里代劳：第一个请求不是 initialize 时先补一次**空能力**的握手；
+  // 用例自己先发 initialize（带特定能力位）时照它的来，不重复握手。
+  const agentContext = connection.agent
+  let handshake: Promise<unknown> | undefined = initialized ? Promise.resolve() : undefined
+  const ensureInitialized = (method: string): Promise<unknown> => {
+    if (handshake !== undefined) return handshake
+    if (method === 'initialize') return Promise.resolve()
+    handshake = agentContext.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    return handshake
+  }
+  const acp = new Proxy(agentContext, {
+    get(target, property, receiver) {
+      if (property === 'request') {
+        return async (method: string, ...rest: unknown[]) => {
+          await ensureInitialized(method)
+          const result = await (target.request as (...args: unknown[]) => Promise<unknown>)(method, ...rest)
+          if (method === 'initialize') handshake ??= Promise.resolve()
+          return result
+        }
+      }
+      if (property === 'notify') {
+        return async (method: string, ...rest: unknown[]) => {
+          await ensureInitialized(method)
+          return (target.notify as (...args: unknown[]) => Promise<void>)(method, ...rest)
+        }
+      }
+      const value = Reflect.get(target, property, receiver) as unknown
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+    },
+  })
+
   return {
     ctx,
-    acp: connection.agent,
+    acp,
     updates,
     logs,
     llm,

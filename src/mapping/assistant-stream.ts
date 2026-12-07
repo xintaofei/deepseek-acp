@@ -14,7 +14,7 @@
  * @module
  */
 
-import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { AssistantStreamRecord, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { assistantMessageId } from '../session/fork-point.js'

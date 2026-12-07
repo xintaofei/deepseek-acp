@@ -18,7 +18,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import type { ForkSessionRequest, ForkSessionResponse } from '@agentclientprotocol/sdk'
+import type { ForkSessionRequest, ForkSessionResponse } from '@agentclientprotocol/sdk/unstable'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError, resourceNotFound } from '../codec/errors.js'

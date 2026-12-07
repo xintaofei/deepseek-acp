@@ -14,7 +14,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { describe, expect, it } from 'vitest'
 import { toAvailableCommands } from '../src/protocol/session-commands.js'
 import { createHarness, waitFor, type TestHarness } from './harness.js'

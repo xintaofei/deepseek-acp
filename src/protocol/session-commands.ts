@@ -10,7 +10,7 @@
  * @module
  */
 
-import type { AvailableCommand, SessionUpdate } from '@agentclientprotocol/sdk'
+import type { AvailableCommand, SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { Bridge } from '../bridge.js'
 import type { CommandInfo, SkillInfo } from '../port/types.js'
 import type { SessionRecord } from '../session/table.js'

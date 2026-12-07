@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { PromptRequest, PromptResponse, StopReason } from '@agentclientprotocol/sdk'
+import type { PromptRequest, PromptResponse, StopReason } from '@agentclientprotocol/sdk/unstable'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError } from '../codec/errors.js'

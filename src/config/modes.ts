@@ -11,7 +11,7 @@
  * @module
  */
 
-import type { SessionMode, SessionModeState } from '@agentclientprotocol/sdk'
+import type { SessionMode, SessionModeState } from '@agentclientprotocol/sdk/unstable'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ModePlane } from '../port/types.js'
 

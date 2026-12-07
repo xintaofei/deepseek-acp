@@ -11,7 +11,7 @@
  * @module
  */
 
-import type { ResumeSessionRequest, ResumeSessionResponse } from '@agentclientprotocol/sdk'
+import type { ResumeSessionRequest, ResumeSessionResponse } from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { methodNotFound } from '../codec/errors.js'

@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { SessionConfigOption } from '@agentclientprotocol/sdk'
+import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable'
 import type { SessionControls } from '../port/types.js'
 
 /** 模型选择的配置项 id。 */

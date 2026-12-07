@@ -8,7 +8,7 @@
 
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PROTOCOL_VERSION, type InitializeResponse } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION, type InitializeResponse } from '@agentclientprotocol/sdk/unstable'
 import { createHarness, type TestHarness } from './harness.js'
 import { realTempDir } from './temp-dir.js'
 

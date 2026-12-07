@@ -3,7 +3,7 @@
  * @module
  */
 
-import type { SetSessionModeRequest, SetSessionModeResponse } from '@agentclientprotocol/sdk'
+import type { SetSessionModeRequest, SetSessionModeResponse } from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, methodNotFound } from '../codec/errors.js'

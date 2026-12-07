@@ -8,7 +8,7 @@
  * @module
  */
 
-import type { StopReason } from '@agentclientprotocol/sdk'
+import type { StopReason } from '@agentclientprotocol/sdk/unstable'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { AssistantStreamRelay } from '../mapping/assistant-stream.js'

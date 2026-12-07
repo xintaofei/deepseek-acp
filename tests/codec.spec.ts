@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { ContentBlock } from '@agentclientprotocol/sdk'
+import type { ContentBlock } from '@agentclientprotocol/sdk/unstable'
 import type { TurnEndReason } from '@deepseek-ai/dsh-session'
 import { acpPromptToText, promptHasUnsupportedContent } from '../src/codec/prompt.js'
 import { turnEndToStopReason } from '../src/codec/stop-reason.js'

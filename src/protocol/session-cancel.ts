@@ -5,7 +5,7 @@
  * @module
  */
 
-import type { CancelNotification } from '@agentclientprotocol/sdk'
+import type { CancelNotification } from '@agentclientprotocol/sdk/unstable'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { settlePrompt } from '../session/table.js'

@@ -8,7 +8,7 @@
  * @module
  */
 
-import type { SessionUpdate, ToolCallUpdate, ToolCallLocation, ToolKind } from '@agentclientprotocol/sdk'
+import type { SessionUpdate, ToolCallUpdate, ToolCallLocation, ToolKind } from '@agentclientprotocol/sdk/unstable'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileLocation, ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import { toolResultContent } from '../codec/content.js'

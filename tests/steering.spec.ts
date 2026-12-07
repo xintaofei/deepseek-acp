@@ -6,7 +6,7 @@
 
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PROTOCOL_VERSION, type ContentBlock } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION, type ContentBlock } from '@agentclientprotocol/sdk/unstable'
 import { MODEL_OPTION } from '../src/config/options.js'
 import { FAKE_MODEL_VISION } from './fake-llm.js'
 import { createHarness, waitFor, type TestHarness } from './harness.js'
@@ -128,6 +128,9 @@ describe('_session/steering', () => {
 
   it('取消会丢掉还没被吃进去的引导，原 prompt 以 cancelled 结算', async () => {
     const h = await boot()
+    // 让流慢下来：cancel 是通知，SDK 2 收到后异步分发，钩子返回时它未必已经生效。
+    // 流要在那之后仍开着，取消才有东西可取消（与 turns.spec 的取消用例同一手法）。
+    h.llm.delayMs = 200
     const s = await newSession(h)
 
     h.llm.duringTurn = async () => {
@@ -141,6 +144,7 @@ describe('_session/steering', () => {
 
     // 取消之后会话仍可用，且下一轮的历史里没有那条被丢弃的引导。
     h.llm.duringTurn = undefined
+    h.llm.delayMs = 0
     expect((await prompt(h, s, 'next')).stopReason).toBe('end_turn')
     expect(callsSeeing(h, 'never mind that')).toEqual([])
   })
@@ -174,6 +178,8 @@ describe('_session/steering', () => {
       return save(...args)
     }
 
+    // 理由同上一条用例：给异步分发的 cancel 留出生效的时间。
+    h.llm.delayMs = 200
     let steered: Promise<{ outcome: string; reason?: string }> | undefined
     h.llm.duringTurn = async () => {
       if (h.llm.calls !== 1) return

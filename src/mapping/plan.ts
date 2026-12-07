@@ -3,7 +3,7 @@
  * @module
  */
 
-import type { Plan, PlanEntry } from '@agentclientprotocol/sdk'
+import type { Plan, PlanEntry } from '@agentclientprotocol/sdk/unstable'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
 
 /**

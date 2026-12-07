@@ -8,7 +8,7 @@
  * @module
  */
 
-import type { PermissionOption, RequestPermissionResponse } from '@agentclientprotocol/sdk'
+import type { PermissionOption, RequestPermissionResponse } from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
 /**

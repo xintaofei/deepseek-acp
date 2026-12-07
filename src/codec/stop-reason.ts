@@ -6,7 +6,7 @@
  * @module
  */
 
-import type { StopReason } from '@agentclientprotocol/sdk'
+import type { StopReason } from '@agentclientprotocol/sdk/unstable'
 import type { TurnEndReason } from '@deepseek-ai/dsh-session'
 
 /**

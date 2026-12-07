@@ -4,7 +4,7 @@
  */
 
 import { isAbsolute } from 'node:path'
-import type { ListSessionsRequest, ListSessionsResponse, SessionInfo } from '@agentclientprotocol/sdk'
+import type { ListSessionsRequest, ListSessionsResponse, SessionInfo } from '@agentclientprotocol/sdk/unstable'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, methodNotFound } from '../codec/errors.js'
 import type { SessionSummary } from '../port/types.js'

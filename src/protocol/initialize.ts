@@ -11,7 +11,7 @@ import {
   type AuthMethod,
   type InitializeRequest,
   type InitializeResponse,
-} from '@agentclientprotocol/sdk'
+} from '@agentclientprotocol/sdk/unstable'
 
 /**
  * 服务端身份，固定字面量而非配置项。

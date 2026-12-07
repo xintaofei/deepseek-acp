@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { CreateElicitationRequest, ElicitationSchema } from '@agentclientprotocol/sdk'
+import type { CreateElicitationRequest, ElicitationSchema } from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import { toAnswer, toElicitation } from '../src/answerers/elicitation.js'

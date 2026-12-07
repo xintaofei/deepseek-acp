@@ -42,7 +42,7 @@
  * @module
  */
 
-import type { ContentBlock } from '@agentclientprotocol/sdk'
+import type { ContentBlock } from '@agentclientprotocol/sdk/unstable'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { acpPromptToParts } from '../codec/prompt.js'

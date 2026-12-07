@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { SessionConfigOption } from '@agentclientprotocol/sdk'
+import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable'
 import type { RouteChoice } from '../src/config/options.js'
 import { MODEL_OPTION, REASONING_OPTION, SANDBOX_OPTION, configOptions, decodeRouteValue } from '../src/config/options.js'
 import type { SessionControls } from '../src/port/types.js'

@@ -10,7 +10,7 @@
  *     种源排除在外，而 ACP 的客户端从会话列表里挑一条去 fork 是完全正常的用法。
  */
 
-import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { describe, expect, it } from 'vitest'
 import { fingerprintAgentMessage } from '../src/session/fork-point.js'
 import { createHarness, waitFor, type TestHarness } from './harness.js'

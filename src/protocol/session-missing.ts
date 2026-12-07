@@ -13,7 +13,7 @@
  * @module
  */
 
-import { RequestError } from '@agentclientprotocol/sdk'
+import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { resourceNotFound } from '../codec/errors.js'

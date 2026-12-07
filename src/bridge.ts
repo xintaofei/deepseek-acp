@@ -6,7 +6,7 @@
  * @module
  */
 
-import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ClientTextReader } from './composition/session-fs.js'
 import type { HarnessPort } from './port/types.js'

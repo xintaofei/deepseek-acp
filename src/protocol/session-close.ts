@@ -9,7 +9,7 @@
  * @module
  */
 
-import type { CloseSessionRequest, CloseSessionResponse } from '@agentclientprotocol/sdk'
+import type { CloseSessionRequest, CloseSessionResponse } from '@agentclientprotocol/sdk/unstable'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError } from '../codec/errors.js'

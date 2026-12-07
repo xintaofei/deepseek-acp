@@ -5,7 +5,7 @@
 
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { createHarness, waitFor, type TestHarness } from './harness.js'
 
 const CWD = tmpdir()

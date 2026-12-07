@@ -7,7 +7,7 @@
 
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
-import type { RequestPermissionResponse } from '@agentclientprotocol/sdk'
+import type { RequestPermissionResponse } from '@agentclientprotocol/sdk/unstable'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {

@@ -14,7 +14,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { RequestPermissionRequest } from '@agentclientprotocol/sdk'
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable'
 import { SANDBOX_OPTION } from '../src/config/options.js'
 import { createHarness, waitFor, type TestHarness } from './harness.js'
 import { NATIVE_SHELL_TOOL, stderrAndExitCommand, writeFileCommand } from './native-shell.js'

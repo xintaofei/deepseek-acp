@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import type { NewSessionRequest, NewSessionResponse } from '@agentclientprotocol/sdk'
+import type { NewSessionRequest, NewSessionResponse } from '@agentclientprotocol/sdk/unstable'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError } from '../codec/errors.js'

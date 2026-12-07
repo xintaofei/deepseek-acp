@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 // 侧效应类型导入：把 `command/run`、`command/done`、`plan/mode` 合并进

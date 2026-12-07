@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { mapEvent } from '../src/mapping/updates.js'
 import { clientSupportsCompaction } from '../src/protocol/initialize.js'
 import { createHarness, waitFor } from './harness.js'

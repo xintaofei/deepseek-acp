@@ -6,7 +6,7 @@
  * @module
  */
 
-import type { McpServer } from '@agentclientprotocol/sdk'
+import type { McpServer } from '@agentclientprotocol/sdk/unstable'
 import { invalidParams } from '../codec/errors.js'
 import { UnsupportedMcpServer, toMountSpecs, type McpMountSpec } from '../mcp/spec.js'
 

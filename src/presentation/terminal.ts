@@ -12,7 +12,7 @@
  */
 
 import { isAbsolute, resolve as resolvePath } from 'node:path'
-import type { ToolCallUpdate } from '@agentclientprotocol/sdk'
+import type { ToolCallUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { TerminalResultView } from '@deepseek-ai/dsh-tools'
 
 /** 终端渲染能力与工作区。 */

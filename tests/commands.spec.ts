@@ -10,7 +10,7 @@
 
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { AvailableCommand } from '@agentclientprotocol/sdk'
+import type { AvailableCommand } from '@agentclientprotocol/sdk/unstable'
 import { toAvailableCommands } from '../src/protocol/session-commands.js'
 import { createHarness, waitFor, type TestHarness } from './harness.js'
 import { realTempDir } from './temp-dir.js'

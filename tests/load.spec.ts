@@ -7,7 +7,7 @@
  */
 
 import { isAbsolute } from 'node:path'
-import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { describe, expect, it } from 'vitest'
 import { mapEvent } from '../src/mapping/updates.js'
 import { createHarness, waitFor, type CapturedUpdate, type TestHarness } from './harness.js'

@@ -10,7 +10,7 @@
  */
 
 import { Readable, Writable } from 'node:stream'
-import { agent as createAgentApp, ndJsonStream, type AgentContext, type Stream } from '@agentclientprotocol/sdk'
+import { agent as createAgentApp, ndJsonStream, type AgentContext, type Stream } from '@agentclientprotocol/sdk/unstable'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import Schema from '@deepseek-ai/schemastery'

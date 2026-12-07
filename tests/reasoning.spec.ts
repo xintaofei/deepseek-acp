@@ -16,7 +16,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { SessionConfigOption } from '@agentclientprotocol/sdk'
+import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable'
 import { MODEL_OPTION, REASONING_OPTION, configOptions, providerDefaultValue } from '../src/config/options.js'
 import type { SessionControls } from '../src/port/types.js'
 import { createHarness, type TestHarness } from './harness.js'

@@ -9,7 +9,7 @@
  * （应为 `data`）—— 纯函数用例照着实现写，跟着一起错了。
  */
 
-import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
+import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { describe, expect, it } from 'vitest'
 import { createHarness, waitFor, type TestHarness } from './harness.js'
 import {

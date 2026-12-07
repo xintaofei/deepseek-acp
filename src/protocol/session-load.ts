@@ -8,7 +8,7 @@
  */
 
 import { isAbsolute } from 'node:path'
-import type { LoadSessionRequest, LoadSessionResponse, SessionUpdate } from '@agentclientprotocol/sdk'
+import type { LoadSessionRequest, LoadSessionResponse, SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError, methodNotFound } from '../codec/errors.js'

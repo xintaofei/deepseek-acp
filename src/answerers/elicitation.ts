@@ -19,7 +19,7 @@ import type {
   CreateElicitationResponse,
   ElicitationPropertySchema,
   EnumOption,
-} from '@agentclientprotocol/sdk'
+} from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
   UserQuestionError,

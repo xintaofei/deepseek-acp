@@ -29,7 +29,7 @@ import type {
   ListProvidersResponse,
   SetProviderRequest,
   SetProviderResponse,
-} from '@agentclientprotocol/sdk'
+} from '@agentclientprotocol/sdk/unstable'
 import type { Bridge } from '../bridge.js'
 import { invalidParams } from '../codec/errors.js'
 
