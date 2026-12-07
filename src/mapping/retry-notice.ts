@@ -23,7 +23,7 @@
 import type { LlmRetryEventData } from '@deepseek-ai/dsh-llm-retry'
 
 /** 默认会被重试的那几类失败的中文说法；其余照原样给错误码。 */
-const FAILURE_LABELS: Readonly<Record<string, string>> = {
+export const FAILURE_LABELS: Readonly<Record<string, string>> = {
   TRANSPORT: '网络连接出错',
   TIMEOUT: '请求超时',
   RATE_LIMIT: '请求被限流',
@@ -43,11 +43,21 @@ const FAILURE_LABELS: Readonly<Record<string, string>> = {
  * @returns 带前后空行的一段文字
  */
 export function retryNoticeText(data: LlmRetryEventData): string {
+  const { title, description } = retryNoticeParts(data)
+  return `\n\n（${title}。${description}）\n\n`
+}
+
+/**
+ * 同一行提示拆成标题与说明：`notice` 与 `sessionFailure` 各有这两个字段，正文那行
+ * 由它们拼出来，三处说的是同一句话。
+ * @param data - `llm/retry` 事件的数据
+ */
+export function retryNoticeParts(data: LlmRetryEventData): { title: string; description: string } {
   const { failure, retry, delayMs } = data
   const label = FAILURE_LABELS[failure.code] ?? failure.code
   const status = failure.status === undefined ? '' : `，HTTP ${failure.status}`
   // `always` 模式没有上限，只说第几次。
   const count = data.mode === 'normal' ? `${retry}/${data.maxRetries}` : `${retry}`
   const seconds = (Math.max(0, delayMs) / 1000).toFixed(1)
-  return `\n\n（模型请求失败：${label}${status}。${seconds} 秒后第 ${count} 次重试）\n\n`
+  return { title: `模型请求失败：${label}${status}`, description: `${seconds} 秒后第 ${count} 次重试` }
 }

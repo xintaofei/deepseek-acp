@@ -12,6 +12,7 @@ import type { StopReason } from '@agentclientprotocol/sdk/unstable'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import type { FailureTracker, SessionFailureRecord } from '../mapping/session-failure.js'
 import type { AgentHandle } from '../port/types.js'
 import type { ToolPresenter } from '../presentation/presenter.js'
 
@@ -31,6 +32,11 @@ export interface InflightPrompt {
   turn: number | undefined
   /** 在相关联的 turn/end 记录，在整体 idle 时才用于结算 */
   endReason: TurnEndReason | undefined
+  /**
+   * 这一轮以失败结束、且客户端认得 AIR `sessionFailure` 时的那条记录：prompt 照常以
+   * `end_turn` 应答，记录放进应答的 `_meta`（ACP v1 的约定），不再是一个 JSON-RPC 错误。
+   */
+  failure?: SessionFailureRecord
   readonly resolve: (reason: StopReason) => void
   readonly reject: (error: Error) => void
 }
@@ -52,6 +58,8 @@ export interface SessionRecord {
    * 时候。跨会话共用会让两条会话的同名 attemptId 互相串。
    */
   readonly stream: AssistantStreamRelay
+  /** 这个会话的 `sessionFailure` 事故簿；实时映射、结算与重放共用（见 mapping/session-failure.ts） */
+  readonly failures: FailureTracker
   inflight: InflightPrompt | undefined
 }
 

@@ -47,6 +47,13 @@ export interface Bridge {
    */
   sessionRewind: boolean
   /**
+   * 客户端是否声明了 AIR 的 `sessionFailure`：警告与错误改走持久的结构化记录，失败的
+   * prompt 以 `end_turn` 加记录应答（见 `src/mapping/session-failure.ts`）。
+   */
+  sessionFailure: boolean
+  /** 客户端是否声明了 `session.notices`：实时的重试提示改发 `notice` */
+  notices: boolean
+  /**
    * 取这个会话的文本读委托（US-25）；客户端没声明 `fs.readTextFile` 时返回
    * `undefined`，会话就全程走磁盘。
    *

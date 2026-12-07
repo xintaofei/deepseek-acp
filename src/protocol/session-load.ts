@@ -14,6 +14,7 @@ import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError, methodNotFound } from '../codec/errors.js'
 import { modeStateFor } from '../config/modes.js'
 import { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import { FailureTracker } from '../mapping/session-failure.js'
 import { mapEvent } from '../mapping/updates.js'
 import { ToolPresenter } from '../presentation/presenter.js'
 import type { SessionRecord } from '../session/table.js'
@@ -115,6 +116,7 @@ export async function restoreSession(
     cwd,
     presenter,
     stream: new AssistantStreamRelay(),
+    failures: new FailureTracker(),
     inflight: undefined,
   }
   bridge.table.add(record)
@@ -174,6 +176,9 @@ export async function handleLoadSession(
     // 正是最可能接近窗口上限的那种。重放会依次产出历史上每一步的用量，客户端
     // 取到的最后一条就是当前占用。
     contextWindow: record.handle.controls.contextWindow,
+    notices: bridge.notices,
+    // 与实时映射共用这个会话的事故簿：重放把它从头折一遍，之后的实时记录接着编号。
+    ...(bridge.sessionFailure ? { failures: record.failures } : {}),
     // 压缩过的会话在重放时要把那几段也标出来，否则转录里会凭空少掉一大截历史
     // ——被压掉的那些消息不在日志的表面上了，而替换它们的摘要没有 `compaction_*`
     // 更新就只是一条普通的用户消息。

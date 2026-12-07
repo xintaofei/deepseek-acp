@@ -26,6 +26,8 @@ import { assistantStreamUpdates } from './assistant-stream.js'
 import { todosToPlan } from './plan.js'
 import { retryNoticeText } from './retry-notice.js'
 import { contentRefusal, refusalNoticeText } from './refusal-notice.js'
+import { retryNoticeParts } from './retry-notice.js'
+import { sessionFailureUpdate, type FailureTracker } from './session-failure.js'
 
 /** 映射一条事件所需的会话上下文。 */
 export interface MappingContext {
@@ -56,6 +58,18 @@ export interface MappingContext {
    * 压缩照常发生（它是模型侧的事），只是不往线上发这两条更新。
    */
   readonly compaction?: boolean
+  /**
+   * 客户端声明了 AIR 的 `sessionFailure` 时，这个会话的事故簿；缺席即不发这种记录。
+   *
+   * 有它时重试、拒答与（重放里的）失败都改走 `sessionFailure`，不再写进正文。理由与
+   * `id` 的分配见 `./session-failure.ts`。
+   */
+  readonly failures?: FailureTracker
+  /**
+   * 客户端是否声明了 `session.notices`。只影响**实时**的重试提示：规范把 notice 定义为
+   * 实时事件、不是会话历史，重放时不补。`failures` 在时它让位——那条通道是持久的。
+   */
+  readonly notices?: boolean
 }
 
 /**
@@ -87,6 +101,7 @@ function contextUsed(usage: TokenUsage): number {
  */
 export function mapEvent(event: SessionEvent, context: MappingContext = {}): SessionUpdate[] {
   const terminal = context.terminal ?? NO_TERMINAL
+  context.failures?.observe(event)
 
   switch (event.type) {
     case 'assistant/message': {
@@ -139,6 +154,12 @@ export function mapEvent(event: SessionEvent, context: MappingContext = {}): Ses
       //
       // 等待结束时那条 `llm/retry-started` 不出更新：重来的回答自己就会流过来。
       const { turn, step } = event.data
+      if (context.failures !== undefined) return [sessionFailureUpdate(context.failures.retry(event))]
+      if (context.notices === true) {
+        if (context.replay === true) return []
+        const { title, description } = retryNoticeParts(event.data)
+        return [{ sessionUpdate: 'notice', severity: 'warning', title, description }]
+      }
       return [
         {
           sessionUpdate: 'agent_message_chunk',
@@ -156,8 +177,20 @@ export function mapEvent(event: SessionEvent, context: MappingContext = {}): Ses
       // `<turn>:<step>`；另编一个又会被当成新气泡。不带时客户端把它接在当前那条助手
       // 消息后面（`command/done` 同样不带），实时与重放的序列相同，接法也就相同。
       const refusal = contentRefusal(event.data.reason)
-      if (refusal === undefined) return []
-      return [{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: refusalNoticeText(refusal) } }]
+      if (refusal !== undefined) {
+        if (context.failures !== undefined) {
+          return [sessionFailureUpdate(context.failures.refusal(event.data.turn, refusal))]
+        }
+        return [{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: refusalNoticeText(refusal) } }]
+      }
+      // 其余失败：实时与重放都在这里发记录，是这条记录唯一的来源。有 prompt 在等这一轮
+      // 时，结算再把**同一条**放进应答的 `_meta`（见 `src/index.ts`）——客户端按 id 与
+      // revision 去重，收到两次无害；反过来只放应答里，没有 prompt 在等的回合（空闲时
+      // steer 起的那种）就把失败丢了。
+      if (event.data.reason.kind === 'error' && context.failures !== undefined) {
+        return [sessionFailureUpdate(context.failures.terminal(event.data.turn, event.data.reason.error))]
+      }
+      return []
     }
 
     // ── 上下文压缩 ────────────────────────────────────────────────────

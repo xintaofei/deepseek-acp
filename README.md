@@ -90,6 +90,13 @@ message stays, so if your message caused the refusal, later turns may be refused
 or start a new session. The prompt ends with `end_turn` instead of ACP's `refusal`, because some
 clients (Zed) remove the prompt from the transcript on `refusal` while the model would still see it.
 
+**Structured warnings for clients that support them.** Clients that declare ACP `session.notices`
+get retry messages as separate notices (live only; they are not replayed on load). Clients that
+declare the JetBrains AIR `sessionFailure` extension get retries, failures, and refusals as
+structured transcript records: one incident updates in place ("retrying" → "failed"), carries
+retry / login / new-session actions, and is replayed on load. A failed turn then ends with
+`end_turn` plus the record instead of a JSON-RPC error.
+
 **Sandboxing.** Commands and file operations share the same boundary. The default mode is
 `workspace-write`, with writable roots set to `{session cwd, system temporary directory}`. Shell
 and file tools use the same policy definition. Boundary crossings are rejected, and the model can

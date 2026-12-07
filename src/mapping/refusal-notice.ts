@@ -67,14 +67,22 @@ export function isContentRefusalError(error: unknown): boolean {
  * @returns 带前置空行的一段文字
  */
 export function refusalNoticeText(failure: { readonly message: string }): string {
+  const explanation = refusalExplanation(failure)
+  const detail = explanation === '' ? '' : `原因：${explanation}。`
+  return `\n\n（模型拒绝回答：未通过 DeepSeek 的内容安全审查。${detail}${REFUSAL_ADVICE}）`
+}
+
+/** 拒答之后用户该知道的两件事；正文与 `sessionFailure` 记录共用这一句。 */
+export const REFUSAL_ADVICE =
+  '这次的回答不会进入上下文，但你的提问仍在；若是提问本身（例如图片）触发的，之后几轮可能继续被拒，' +
+  '请换个说法或新开会话。'
+
+/**
+ * provider 给的拒答原因，剥掉上游的英文外壳与句末句号；没有原因时为空串。
+ * @param failure - `turn/end` 上的那条失败
+ */
+export function refusalExplanation(failure: { readonly message: string }): string {
   const matched = UPSTREAM_PREFIX.exec(failure.message.trim())
   const raw = matched === null ? failure.message.trim() : (matched[1] ?? '').trim()
-  // 句末自带的句号去掉，下面统一补一个。
-  const explanation = raw.replace(/[。.]+$/, '')
-  const detail = explanation === '' ? '' : `原因：${explanation}。`
-  return (
-    `\n\n（模型拒绝回答：未通过 DeepSeek 的内容安全审查。${detail}` +
-    '这次的回答不会进入上下文，但你的提问仍在；若是提问本身（例如图片）触发的，之后几轮可能继续被拒，' +
-    '请换个说法或新开会话。）'
-  )
+  return raw.replace(/[。.]+$/, '')
 }

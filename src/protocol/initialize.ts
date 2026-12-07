@@ -6,6 +6,7 @@
  * @module
  */
 
+import { airMeta } from './air.js'
 import {
   PROTOCOL_VERSION,
   type AuthMethod,
@@ -87,6 +88,18 @@ export function clientSupportsElicitation(params: InitializeRequest): boolean {
  * @param params - initialize 请求
  * @returns 支持压缩更新则 true
  */
+/**
+ * 客户端是否声明了 `session.notices`（ACP RFD：Session Notices）。
+ *
+ * 规范说的是 **MUST**：没声明就不发 `notice`，那时要让用户看到的事改走助手消息。
+ * 对象即支持，`null` 与缺席都不算。
+ * @param params - initialize 请求
+ */
+export function clientSupportsNotices(params: InitializeRequest): boolean {
+  const notices = params.clientCapabilities?.session?.notices
+  return typeof notices === 'object' && notices !== null
+}
+
 export function clientSupportsCompaction(params: InitializeRequest): boolean {
   const compaction = params.clientCapabilities?.session?.compaction
   return compaction !== undefined && compaction !== null
@@ -188,7 +201,7 @@ export function describeClient(params: InitializeRequest): string {
  * 登录是一条 opt-in 的方法类型，没声明的客户端拿到它只会困惑。
  * @param options.persistent - 组合是否挂了持久化后端
  * @param options.terminalAuth - 客户端是否认得终端登录
- * @param options.sessionRewind - 客户端是否声明了 AIR 的 `sessionRewind`
+ * @param options.airCapabilities - 双方都支持的 AIR 扩展（见 `src/protocol/air.ts`）
  * @returns 本 bridge 的 initialize 应答
  */
 export function handleInitialize(
@@ -197,7 +210,7 @@ export function handleInitialize(
     terminalAuth?: boolean
     providers?: boolean
     image?: boolean
-    sessionRewind?: boolean
+    airCapabilities?: readonly string[]
   } = {
     persistent: false,
   },
@@ -267,8 +280,8 @@ export function handleInitialize(
     // `sessionRewind` 的客户端拿不到它，`_session/rewind` 对它也是 `-32601`。
     _meta: {
       steering: { supported: true },
-      ...(options.sessionRewind === true
-        ? { jetbrains: { air: { version: 1, capabilities: ['sessionRewind'] } } }
+      ...(options.airCapabilities !== undefined && options.airCapabilities.length > 0
+        ? airMeta({ capabilities: [...options.airCapabilities] })
         : {}),
     },
   }

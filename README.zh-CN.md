@@ -79,6 +79,11 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 新开会话。这一轮以 `end_turn` 结束，不报 ACP 的 `refusal`：有的客户端（Zed）收到 `refusal` 会把这条
 提问从转录里删掉，而模型那边仍看得见它。
 
+**客户端认得的话，提示不再写进回答。** 声明了 ACP `session.notices` 的客户端，重试提示是一条独立的
+通知（只在当时出现，恢复会话时不补）。声明了 JetBrains AIR `sessionFailure` 的客户端，重试、失败与
+拒答都是转录里一条结构化记录：同一次事故原地更新（「正在重试」→「失败」），附带重试 / 登录 / 新会话
+等动作，恢复会话时照样出现；失败的一轮以 `end_turn` 加这条记录结束，不再报 JSON-RPC 错误。
+
 **沙箱。** 命令与文件操作同在一道围栏之下（默认 `workspace-write`，可写集是
 `{会话 cwd, 系统临时目录}`），shell 与文件工具共用同一份定义。越界会被拒绝，
 模型可以就该次操作发起提权，提示走 `session/request_permission`。

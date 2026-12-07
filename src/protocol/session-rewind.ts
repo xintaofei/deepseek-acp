@@ -16,7 +16,8 @@
  * `session/prompt`，内容是改过的那条消息。
  *
  * **opt-in**：客户端在 `initialize` 的 `clientCapabilities._meta.jetbrains.air` 里
- * 声明 `capabilities` 含 `"sessionRewind"`，本 agent 在应答的同一位置回声它。没声明
+ * 声明 `capabilities` 含 `"sessionRewind"`，本 agent 在应答的同一位置回声它（协商见
+ * `src/protocol/air.ts`）。没声明
  * 的客户端调这个方法得到 `-32601`——与另外两个适配器一致：一个没打算处理回退的
  * 客户端，不该凭一次误调就让会话历史变短。
  *
@@ -60,26 +61,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined
-}
-
-/**
- * 客户端是否声明了 AIR 的 `sessionRewind`。
- *
- * 读的是 `clientCapabilities._meta.jetbrains.air = { version, capabilities }`。
- * `version` 要求是 ≥ 1 的数：那是这个扩展块的版本号，缺了它说明不是按这份约定写的。
- * @param meta - `clientCapabilities._meta`
- */
-export function clientSupportsSessionRewind(meta: unknown): boolean {
-  const air = asRecord(asRecord(asRecord(meta)?.['jetbrains'])?.['air'])
-  if (air === undefined) return false
-  const version = air['version']
-  const capabilities = air['capabilities']
-  return (
-    typeof version === 'number' &&
-    version >= 1 &&
-    Array.isArray(capabilities) &&
-    capabilities.includes(SESSION_REWIND_CAPABILITY)
-  )
 }
 
 /**

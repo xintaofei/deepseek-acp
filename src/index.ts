@@ -35,6 +35,7 @@ import { handleForkSession } from './protocol/session-fork.js'
 import { handleResumeSession } from './protocol/session-resume.js'
 import {
   clientSupportsCompaction,
+  clientSupportsNotices,
   clientSupportsElicitation,
   clientSupportsFsRead,
   clientSupportsTerminal,
@@ -55,12 +56,8 @@ import { handleSetMode } from './protocol/session-mode.js'
 import { handleNewSession } from './protocol/session-new.js'
 import { handlePrompt } from './protocol/session-prompt.js'
 import { handleSteering, parseSteeringRequest, SESSION_STEERING_METHOD } from './protocol/session-steering.js'
-import {
-  clientSupportsSessionRewind,
-  handleRewind,
-  parseRewindRequest,
-  SESSION_REWIND_METHOD,
-} from './protocol/session-rewind.js'
+import { handleRewind, parseRewindRequest, SESSION_REWIND_METHOD } from './protocol/session-rewind.js'
+import { negotiateAir } from './protocol/air.js'
 import { SessionTable, settlePrompt } from './session/table.js'
 import { internalError } from './codec/errors.js'
 
@@ -121,6 +118,8 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     elicitation: false,
     compaction: false,
     sessionRewind: false,
+    sessionFailure: false,
+    notices: false,
     readDelegate(sessionId: SessionId) {
       const conn = connection
       // 能力位在握手时定下（`fsRead`），连接在 `onConnect` 时捕获；两者都没有
@@ -177,22 +176,41 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       terminal: { enabled: bridge.terminalOutput, cwd: record.cwd },
       contextWindow: record.handle.controls.contextWindow,
       compaction: bridge.compaction,
+      notices: bridge.notices,
+      ...(bridge.sessionFailure ? { failures: record.failures } : {}),
     })) {
       bridge.notify(record.acpSessionId, update)
     }
 
     const inflight = record.inflight
-    if (inflight === undefined) return
-    if (event.type === 'turn/end' && (inflight.anyTurn || inflight.turn === event.data.turn)) {
-      // 内容安全拒答不算失败：说明已经由上面的 `turn/end` 映射写进转录，这一轮按正常
-      // 结束等 idle 结算（`end_turn`）。理由见 `mapping/refusal-notice.ts`。
-      if (event.data.reason.kind === 'error' && contentRefusal(event.data.reason) === undefined) {
-        // 模型失败立刻以 prompt 错误浮现；普通结束等 whole-agent idle。
-        record.inflight = undefined
-        inflight.reject(internalError(`turn failed: ${event.data.reason.error.message}`))
-      } else {
-        inflight.endReason = event.data.reason
-      }
+    const failed =
+      event.type === 'turn/end' &&
+      event.data.reason.kind === 'error' &&
+      contentRefusal(event.data.reason) === undefined
+        ? event.data.reason.error
+        : undefined
+    const correlated =
+      inflight !== undefined && event.type === 'turn/end' && (inflight.anyTurn || inflight.turn === event.data.turn)
+
+    if (!correlated) return
+    if (failed !== undefined && bridge.sessionFailure) {
+      // 认得 AIR `sessionFailure` 的客户端：失败是转录里的一条记录（上面的映射刚发出去），
+      // 不是一个 JSON-RPC 错误。这一轮照普通结束那样**等 whole-agent idle** 再结算——
+      // 那里有落盘屏障，客户端拿到应答时这条记录已经在日志里；落盘失败照样以错误浮现。
+      // 应答的 `_meta` 里再带一份同样的记录（ACP v1 的约定）。
+      const failure = record.failures.terminalOf(event.data.turn)
+      if (failure !== undefined) inflight.failure = failure
+      inflight.endReason = event.data.reason
+      return
+    }
+    // 内容安全拒答不算失败：说明已经由上面的 `turn/end` 映射写进转录，这一轮按正常
+    // 结束等 idle 结算（`end_turn`）。理由见 `mapping/refusal-notice.ts`。
+    if (failed !== undefined) {
+      // 模型失败立刻以 prompt 错误浮现；普通结束等 whole-agent idle。
+      record.inflight = undefined
+      inflight.reject(internalError(`turn failed: ${failed.message}`))
+    } else {
+      inflight.endReason = event.data.reason
     }
   })
 
@@ -233,6 +251,10 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     if (record === undefined || inflight === undefined || inflight.turn === turn) return
     // 拒答交给随后的 `turn/end`：说明由它写进转录，prompt 照常结算（见 refusal-notice.ts）。
     if (isContentRefusalError(error)) return
+    // AIR `sessionFailure`：失败一律交给随后的 `turn/end`（agent-loop 先发 `agent/error`、
+    // 再在 finally 里追加 `turn/end`）。在这里抢先结算，同一次失败会被记两次——这里一条、
+    // `turn/end` 映射一条——而重放只认得日志里那一条。
+    if (bridge.sessionFailure) return
     record.inflight = undefined
     const detail = error instanceof Error ? error.message : String(error)
     inflight.reject(internalError(`turn failed: ${detail}`))
@@ -305,7 +327,10 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       bridge.terminalOutput = clientSupportsTerminal(params)
       bridge.elicitation = clientSupportsElicitation(params)
       bridge.compaction = clientSupportsCompaction(params)
-      bridge.sessionRewind = clientSupportsSessionRewind(params.clientCapabilities?._meta)
+      const air = negotiateAir(params.clientCapabilities?._meta)
+      bridge.sessionRewind = air.has('sessionRewind')
+      bridge.sessionFailure = air.has('sessionFailure')
+      bridge.notices = clientSupportsNotices(params)
       fsRead = clientSupportsFsRead(params)
       // 记一行客户端能力位：一切降级行为的排查都从这里开始。走 stderr（AC-G1），
       // 且只在挂了 exporter 的组合里可见——测试装配不挂，因此不吵。
@@ -320,7 +345,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
         // 请求」的地方，漏掉的表现不是报错，是老客户端收到一个没准备好的变体。
         terminalAuth: clientSupportsTerminalAuth(params),
         // AIR 扩展的能力表是**回声**：只对声明了它的客户端说「我也支持」。
-        sessionRewind: bridge.sessionRewind,
+        airCapabilities: [...air],
       })
     })
     .onRequest('authenticate', () => {

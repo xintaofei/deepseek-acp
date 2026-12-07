@@ -11,6 +11,7 @@ import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError } from '../codec/errors.js'
 import { modeStateFor } from '../config/modes.js'
 import { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import { FailureTracker } from '../mapping/session-failure.js'
 import { ToolPresenter } from '../presentation/presenter.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
@@ -71,7 +72,16 @@ export async function handleNewSession(
   // 只在该 agent 内可见的工具（约束 C2 的同源陷阱——错的 scope 不报错，只返回空）。
   const presenter = new ToolPresenter(bridge.port.tools, bridge.warn, handle.agent)
   const stream = new AssistantStreamRelay()
-  const record = { acpSessionId: sessionId, seq, handle, cwd: params.cwd, presenter, stream, inflight: undefined }
+  const record = {
+    acpSessionId: sessionId,
+    seq,
+    handle,
+    cwd: params.cwd,
+    presenter,
+    stream,
+    failures: new FailureTracker(),
+    inflight: undefined,
+  }
   bridge.table.add(record)
 
   // 命令目录只能经 `available_commands_update` 给出（应答里没有这个字段），

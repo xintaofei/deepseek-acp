@@ -332,6 +332,12 @@ export async function createHarness(
      * `fakeRetryPolicy`（3 次、1 ms）。
      */
     retryPolicy?: RetryPolicyConfig
+    /**
+     * 握手时 `clientCapabilities._meta` 带什么（例如 AIR 的能力表）。harness 自己握手
+     * 时（planMode / elicitation / fsRead）与代劳的那次空能力握手都带上它——那两种情况
+     * 下用例没有机会再发一次带能力位的 initialize。
+     */
+    clientMeta?: Record<string, unknown>
   } = {},
 ): Promise<TestHarness> {
   const ctx = new Context()
@@ -549,10 +555,12 @@ export async function createHarness(
   // 保持原样（自己按需调 initialize）。
   const wantsElicitation = options.elicitation ?? (options.questions === true || options.planMode === true)
   const initialized = wantsElicitation || options.elicitation === false || options.fsRead === true
+  const metaCapabilities = options.clientMeta === undefined ? {} : { _meta: options.clientMeta }
   if (initialized) {
     await connection.agent.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {
+        ...metaCapabilities,
         ...(wantsElicitation ? { elicitation: { form: {} } } : {}),
         // 布尔位，且判定是 `=== true`：给 false 与不给在行为上等价，但这里
         // 只在要它时给，握手摘要里就分得出「没声明」和「声明了不支持」。
@@ -570,7 +578,10 @@ export async function createHarness(
   const ensureInitialized = (method: string): Promise<unknown> => {
     if (handshake !== undefined) return handshake
     if (method === 'initialize') return Promise.resolve()
-    handshake = agentContext.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    handshake = agentContext.request('initialize', {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: metaCapabilities,
+    })
     return handshake
   }
   const acp = new Proxy(agentContext, {

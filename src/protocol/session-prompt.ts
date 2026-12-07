@@ -20,6 +20,7 @@ import {
 } from '../codec/prompt.js'
 import { turnEndToStopReason } from '../codec/stop-reason.js'
 import type { CommandOutcome, EncodedImage } from '../port/types.js'
+import { sessionFailureMeta } from '../mapping/session-failure.js'
 import type { InflightPrompt, SessionRecord } from '../session/table.js'
 
 /**
@@ -100,7 +101,21 @@ async function runCommand(
     bridge.warn(`command completion failed: ${detail}`)
     fail(internalError(`command completion failed: ${detail}`))
   })
-  return { stopReason: await settled }
+  const stopReason = await settled
+  return withFailure({ stopReason }, inflight)
+}
+
+/**
+ * 这一轮以失败结束、且客户端认得 AIR `sessionFailure` 时，把记录放进应答的 `_meta`。
+ *
+ * ACP v1 上这是 codex-acp 定下的位置：prompt 照常以 `end_turn` 应答，不再是一个
+ * JSON-RPC 错误，客户端在转录里那条记录旁边给出「重试 / 新会话」之类的动作。
+ */
+function withFailure(response: PromptResponse, inflight: InflightPrompt): PromptResponse {
+  // 被取消的应答不带：`session/cancel` 在带外结算，可能正赶在失败那一轮落盘的时候——
+  // 那时这条记录还没进日志。它已经作为 `session_info_update` 实时发过了，不带也不丢。
+  if (inflight.failure === undefined || response.stopReason === 'cancelled') return response
+  return { ...response, _meta: sessionFailureMeta(inflight.failure) }
 }
 
 /**
@@ -224,8 +239,9 @@ export async function handlePrompt(
   // 在入队调用返回前就跑完，槽位晚装或 id 未知都会错过相关性。
   const pending = bridge.port.driver.prepare(acpPromptToParts(params.prompt, admitted))
 
+  let inflight!: InflightPrompt
   const stopReason = await new Promise<StopReason>((resolve, reject) => {
-    const inflight: InflightPrompt = {
+    inflight = {
       messageId: pending.messageId,
       anyTurn: false,
       turn: undefined,
@@ -268,5 +284,5 @@ export async function handlePrompt(
     })
   })
 
-  return { stopReason }
+  return withFailure({ stopReason }, inflight)
 }
