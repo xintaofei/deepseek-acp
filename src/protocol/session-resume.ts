@@ -17,6 +17,7 @@ import type { Bridge } from '../bridge.js'
 import { methodNotFound } from '../codec/errors.js'
 import { modeStateFor } from '../config/modes.js'
 import { commandsUpdate } from './session-commands.js'
+import { mcpStartupReports } from './mcp-status.js'
 import { optionsFor } from './session-config.js'
 import { restoreSession, validateRestore } from './session-load.js'
 import { rethrowMissingSession } from './session-missing.js'
@@ -50,7 +51,10 @@ export async function handleResumeSession(
   // 会话的运行时视图，不给就只有一个空的命令面。会话 id 是客户端自己给的，
   // 不需要 `session/new` 那套延后。
   const commands = await commandsUpdate(bridge, record)
-  if (commands !== undefined) await bridge.notifyAwaited(record.acpSessionId, [commands])
+  const reports = mcpStartupReports(record.mcp)
+  if (commands !== undefined || reports.length > 0) {
+    await bridge.notifyAwaited(record.acpSessionId, [...(commands === undefined ? [] : [commands]), ...reports])
+  }
 
   // 沙箱模式与 plan 状态写在会话日志里，因此这里读到的是**恢复出来的**状态，
   // 而不是部署默认。

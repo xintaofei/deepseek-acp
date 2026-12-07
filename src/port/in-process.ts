@@ -49,7 +49,7 @@ import * as McpClient from '@deepseek-ai/dsh-mcp-client'
 import * as FsTool from '@deepseek-ai/dsh-tool-fs'
 import { mountSessionFs, type ClientTextReader } from '../composition/session-fs.js'
 import { WORKSPACE_ORDER, WORKSPACE_SECTION, localDate, renderWorkspace } from '../composition/workspace.js'
-import { mountMcpServers } from '../mcp/mount.js'
+import { mountMcpServers, type MountedMcpServer } from '../mcp/mount.js'
 import type { McpMountSpec } from '../mcp/spec.js'
 import { ForkPointUnresolved, forkPointBoundary, type ForkPoint } from '../session/fork-point.js'
 import { turnCursors } from '../session/cursors.js'
@@ -369,6 +369,7 @@ export function createInProcessPort(ctx: Context): HarnessPort {
       cwd: string | undefined,
       mcpServers: readonly McpMountSpec[] | undefined,
       readDelegate: ClientTextReader | undefined,
+      mounted: MountedMcpServer[],
     ) =>
     async (agentCtx: Context): Promise<void> => {
       workspaceSection(agentCtx, cwd)
@@ -380,7 +381,7 @@ export function createInProcessPort(ctx: Context): HarnessPort {
       // 自己的挂载 context，所以只有装在会话作用域，读改道才可能生效。
       await mountSessionFs(agentCtx, FsTool, readDelegate)
       if (mcpServers !== undefined && mcpServers.length > 0) {
-        await mountMcpServers(agentCtx, mcpServers, McpClient)
+        mounted.push(...(await mountMcpServers(agentCtx, mcpServers, McpClient, McpClient.connectionStatusOf)))
       }
     }
 
@@ -944,6 +945,7 @@ export function createInProcessPort(ctx: Context): HarnessPort {
 
     sessions: {
       async create({ sessionId, cwd, provider, model, mcpServers, readDelegate }): Promise<AgentHandle> {
+        const mounted: MountedMcpServer[] = []
         const handle = await agents.create({
           sessionId,
           meta: { cwd },
@@ -953,15 +955,17 @@ export function createInProcessPort(ctx: Context): HarnessPort {
             ...(provider !== undefined ? { provider } : {}),
             ...(model !== undefined ? { model } : {}),
           },
-          setup: setupSession(cwd, mcpServers, readDelegate),
+          setup: setupSession(cwd, mcpServers, readDelegate, mounted),
         })
         return {
           agent: handle.agent,
           dispose: () => handle.dispose(),
           controls: controlsFor(handle.agent),
+          mcpServers: mounted,
         }
       },
       async resume({ sessionId, provider, model, mcpServers, readDelegate }) {
+        const mounted: MountedMcpServer[] = []
         const handle = await agents.resume({
           resumeSessionId: sessionId,
           agentOptions: {
@@ -975,17 +979,19 @@ export function createInProcessPort(ctx: Context): HarnessPort {
           // 的 agent 尚未发布，`ctx.agent` 那条服务路径此刻本就是空的（上游现在
           // 干脆不再提供它），而工厂把待发布的 agent 直接递进来了。
           setup: async (agentCtx: Context, agent: Agent) => {
-            await setupSession(agent.session.header.cwd, mcpServers, readDelegate)(agentCtx)
+            await setupSession(agent.session.header.cwd, mcpServers, readDelegate, mounted)(agentCtx)
           },
         })
         return {
           agent: handle.agent,
           dispose: () => handle.dispose(),
           controls: controlsFor(handle.agent),
+          mcpServers: mounted,
           cwd: handle.agent.session.header.cwd,
         }
       },
       async fork({ parentSessionId, sessionId, provider, model, mcpServers, readDelegate, forkPoint, cursor }) {
+        const mounted: MountedMcpServer[] = []
         // 父会话的历史有两个来路，取**活的**那份优先：持久化是按窗口批量写的
         // （`writeBatchMaxDelayMs`），刚说完的那句话可能还在缓冲里没落盘。从盘上
         // 读会静默丢掉最后几条——fork 出来的会话少了刚刚那轮对话，而且看不出来。
@@ -1035,12 +1041,13 @@ export function createInProcessPort(ctx: Context): HarnessPort {
             ...(provider !== undefined ? { provider } : {}),
             ...(model !== undefined ? { model } : {}),
           },
-          setup: setupSession(parentCwd, mcpServers, readDelegate),
+          setup: setupSession(parentCwd, mcpServers, readDelegate, mounted),
         })
         return {
           agent: handle.agent,
           dispose: () => handle.dispose(),
           controls: controlsFor(handle.agent),
+          mcpServers: mounted,
           cwd: handle.agent.session.header.cwd,
         }
       },

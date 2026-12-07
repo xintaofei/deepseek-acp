@@ -24,6 +24,7 @@ import { airMeta } from './air.js'
 import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
+import { mcpStartupReports, mcpViews } from './mcp-status.js'
 import { optionsFor } from './session-config.js'
 import { replayCursorUpdate } from './session-cursors.js'
 import { rethrowMissingSession } from './session-missing.js'
@@ -127,6 +128,7 @@ async function restoreLocked(bridge: Bridge, params: RestoreParams, method: stri
     stream: new AssistantStreamRelay(),
     failures: new FailureTracker(),
     cursors: new CursorTracker(),
+    mcp: mcpViews(params.mcpServers ?? [], seq, handle.mcpServers),
     inflight: undefined,
   }
   bridge.table.add(record)
@@ -234,6 +236,12 @@ async function loadLocked(
   const end: SessionUpdate[] = bridge.loadReplayEnd
     ? [{ sessionUpdate: 'session_info_update', _meta: airMeta({ loadReplayEnd: true }) }]
     : []
-  await bridge.notifyAwaited(sessionId, [...replay, ...(commands === undefined ? [] : [commands]), ...end])
+  // 没连上的 MCP server 是**此刻**的事，不是历史：排在重放结束标记之后。
+  await bridge.notifyAwaited(sessionId, [
+    ...replay,
+    ...(commands === undefined ? [] : [commands]),
+    ...end,
+    ...mcpStartupReports(record.mcp),
+  ])
   return record
 }

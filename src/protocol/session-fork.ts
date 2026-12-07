@@ -34,6 +34,7 @@ import { REWIND_CURSOR_PREFIX } from '../session/rewind.js'
 import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
+import { mcpStartupReports, mcpViews } from './mcp-status.js'
 import { optionsFor } from './session-config.js'
 import { rethrowMissingSession } from './session-missing.js'
 
@@ -147,19 +148,22 @@ export async function handleForkSession(
   const cwd = handle.cwd ?? params.cwd
   const presenter = new ToolPresenter(bridge.port.tools, bridge.warn, handle.agent)
   const stream = new AssistantStreamRelay()
-  const record = { acpSessionId: sessionId, seq, handle, cwd, presenter, stream, failures: new FailureTracker(), cursors: new CursorTracker(), inflight: undefined }
+  const record = { acpSessionId: sessionId, seq, handle, cwd, presenter, stream, failures: new FailureTracker(), cursors: new CursorTracker(), mcp: mcpViews(params.mcpServers ?? [], seq, handle.mcpServers), inflight: undefined }
   bridge.table.add(record)
 
   // 与 `session/new` 一样延后到应答之后：子会话 id 是这次应答**首次**告知客户端
   // 的，先发更新的话它收到的是一个还不认识的会话。
   const commands = await commandsUpdate(bridge, record)
-  if (commands !== undefined) bridge.notifyAfterResponse(sessionId, commands)
 
   // 沙箱模式与 plan 状态是从种子里折出来的，因此这里读到的是**父会话当时的**
   // 状态。fork 一个放宽过权限的会话，子会话继承那个放宽——历史继承了，据以产生
   // 历史的状态却重置回部署默认，才是真正让人意外的那种。
   const options = await optionsFor(bridge, record)
   const modes = modeStateFor(bridge.port.modes, handle.agent)
+
+  // 排在最后一个 await 之后，理由见 `session/new`。
+  if (commands !== undefined) bridge.notifyAfterResponse(sessionId, commands)
+  for (const report of mcpStartupReports(record.mcp)) bridge.notifyAfterResponse(sessionId, report)
   return {
     sessionId,
     ...(options.length > 0 ? { configOptions: options } : {}),

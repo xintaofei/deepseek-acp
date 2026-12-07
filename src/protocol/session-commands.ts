@@ -14,6 +14,7 @@ import type { AvailableCommand, SessionUpdate } from '@agentclientprotocol/sdk/u
 import type { Bridge } from '../bridge.js'
 import type { CommandInfo, SkillInfo } from '../port/types.js'
 import type { SessionRecord } from '../session/table.js'
+import { MCP_COMMAND, MCP_COMMAND_DESCRIPTION } from './mcp-status.js'
 
 /**
  * 技能条目在下拉框里的描述前缀。
@@ -80,19 +81,20 @@ export async function commandsUpdate(
 ): Promise<SessionUpdate | undefined> {
   const commands = bridge.port.commands
   const skills = bridge.port.skills
-  // 两个都没有才什么都不发。只挂了技能面也要发：那种组合里 `/名字` 照样穿透到
+  // `/mcp` 是本层的命令，只在会话挂了 MCP server 时有（见 protocol/mcp-status.ts）。
+  const own: CommandInfo[] = record.mcp.length > 0 ? [{ name: MCP_COMMAND, description: MCP_COMMAND_DESCRIPTION, hint: undefined }] : []
+  // 都没有才什么都不发。只挂了技能面也要发：那种组合里 `/名字` 照样穿透到
   // 模型侧并触发注入（命令面缺席时 `runCommand` 直接返回 undefined），功能是真的
   // 可用，只是没有命令而已。
-  if (commands === undefined && skills === undefined) return undefined
+  if (commands === undefined && skills === undefined && own.length === 0) return undefined
   // 按**这个 agent** 解析而非取全局视图：命令与技能都可以注册在 agent 作用域上
   // 遮蔽同名全局项，用错 scope 不会报错，只会给出一份别人的目录。
   const agent = record.handle.agent
+  // 本层的命令先认（`handlePrompt` 里排在注册表之前），同名的注册表命令执行不到，不列。
+  const registered = (commands?.list(agent) ?? []).filter((command) => !own.some((o) => o.name === command.name))
   return {
     sessionUpdate: 'available_commands_update',
-    availableCommands: toAvailableCommands(
-      commands?.list(agent) ?? [],
-      (await skills?.list(agent, record.cwd)) ?? [],
-    ),
+    availableCommands: toAvailableCommands([...own, ...registered], (await skills?.list(agent, record.cwd)) ?? []),
   }
 }
 

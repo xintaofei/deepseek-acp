@@ -20,6 +20,7 @@ import {
 } from '../codec/prompt.js'
 import { turnEndToStopReason } from '../codec/stop-reason.js'
 import type { CommandOutcome, EncodedImage } from '../port/types.js'
+import { mcpCommandReply, parseMcpCommand } from './mcp-status.js'
 import { UsageTally } from '../mapping/quota.js'
 import { sessionFailureMeta } from '../mapping/session-failure.js'
 import type { InflightPrompt, SessionRecord } from '../session/table.js'
@@ -237,6 +238,18 @@ export async function handlePrompt(
   // **带图片的输入不走命令面**：命令的入参是那一行文本，图片在那里没有落点，
   // 而把它默默丢掉正是 AC-G2 要禁止的事。
   if (pendingImages.length === 0) {
+    // `/mcp` 是本层自己的命令：MCP server 是协议层挂的，上游的命令注册表不知道它们。
+    // 只在会话挂了 server 时认——斜杠目录里也只在那时列出它，没挂的会话照旧交给模型。
+    const mcpArgs = record.mcp.length > 0 ? parseMcpCommand(text) : undefined
+    if (mcpArgs !== undefined) {
+      onArmed?.()
+      // 只发给客户端、不进日志：这是此刻的状态，不是对话的一部分，重放时不该再出现。
+      bridge.notify(record.acpSessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: mcpCommandReply(record.mcp, mcpArgs) },
+      })
+      return { stopReason: 'end_turn', _meta: new UsageTally().quota() }
+    }
     const asCommand = await runCommand(bridge, record, text, onArmed)
     if (asCommand !== undefined) return asCommand
   }

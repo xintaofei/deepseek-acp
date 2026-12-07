@@ -61,7 +61,7 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 | slash 命令 | ✗ | ✅ 命令目录，不进模型 |
 | 技能（skills） | ✗ | ✅ 模型按需加载；用户可调用的进斜杠补全 |
 | 模型向你提问 | ✗ | ✅ 表单征询；客户端不支持时降级成按钮；AIR 客户端的选项题旁边多一个「其他」框 |
-| MCP server | ✗ 非空即拒绝 | ✅ 按会话挂载，stdio + HTTP，会话间隔离 |
+| MCP server | ✗ 非空即拒绝 | ✅ 按会话挂载，stdio + HTTP，会话间隔离；起不来的报成一张失败卡片、后台重试，`/mcp` 看现状 |
 | 上下文用量 | ✗ | ✅ `usage_update` 进度条 |
 | 读未保存的缓冲区 | ✗ | ✅ `fs/read_text_file` 改道到编辑器 |
 | 内嵌上下文（@ 文件） | ✗ `embeddedContext: false` | ✅ 整段内联 |

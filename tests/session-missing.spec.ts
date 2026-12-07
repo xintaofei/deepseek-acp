@@ -271,24 +271,18 @@ describe('TC-MISSING-03 别的失败不受影响', () => {
     expect(h.hasAgent(String(sessionId)), '父会话应当开着').toBe(true)
     expect(findSessionLog(root), '父会话不该已经落盘').toBeUndefined()
 
+    // 让子会话装配失败：两个同名 server，第二个挂不上（上游拒绝重名）。MCP server
+    // 起不来已经不再拖垮装配（只报一张失败卡片），所以不能再拿它来制造失败。
+    const server = {
+      name: 'dup',
+      command: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/mock-mcp-server.mjs', import.meta.url))],
+      env: [{ name: 'MCP_TOOL_NAME', value: 'never' }],
+    }
     const fail = await failure(async () =>
-      h.acp.request('session/fork', {
-        sessionId: sessionId as never,
-        cwd,
-        mcpServers: [
-          {
-            name: 'broken',
-            command: process.execPath,
-            args: [fileURLToPath(new URL('./fixtures/mock-mcp-server.mjs', import.meta.url))],
-            env: [
-              { name: 'MCP_TOOL_NAME', value: 'never' },
-              { name: 'MCP_FAIL', value: '1' },
-            ],
-          },
-        ],
-      }),
+      h.acp.request('session/fork', { sessionId: sessionId as never, cwd, mcpServers: [server, server] }),
     )
-    expect(fail.code, 'MCP 起不来是内部故障，与父会话在不在无关').toBe(-32603)
+    expect(fail.code, '子会话装配失败是内部故障，与父会话在不在无关').toBe(-32603)
     expect(fail.data).not.toEqual({ uri: sessionId })
     // 父会话必须毫发无损地留在原地。
     expect(h.hasAgent(String(sessionId)), 'fork 失败不该动到父会话').toBe(true)

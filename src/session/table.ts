@@ -16,6 +16,7 @@ import type { CursorTracker } from '../mapping/cursors.js'
 import type { UsageTally } from '../mapping/quota.js'
 import type { FailureTracker, SessionFailureRecord } from '../mapping/session-failure.js'
 import type { AgentHandle } from '../port/types.js'
+import type { McpServerView } from '../protocol/mcp-status.js'
 import type { ToolPresenter } from '../presentation/presenter.js'
 
 /** 一次在途 prompt 的结算状态。 */
@@ -66,6 +67,8 @@ export interface SessionRecord {
   readonly failures: FailureTracker
   /** 客户端手上最后一个实体与宣告过的游标（见 mapping/cursors.ts）；每次重放都是新的一份 */
   readonly cursors: CursorTracker
+  /** 这次装配挂上的 MCP server（见 protocol/mcp-status.ts） */
+  readonly mcp: readonly McpServerView[]
   inflight: InflightPrompt | undefined
 }
 

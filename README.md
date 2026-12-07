@@ -68,7 +68,7 @@ humans.
 | Slash commands | No | Command catalog; commands do not enter model context |
 | Skills | No | Loaded by the model on demand; user-invocable skills appear in slash completion |
 | Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients; AIR clients get an "Other" box next to each choice question |
-| MCP servers | No; rejects non-empty values | Per-session mounting, stdio and HTTP, isolated between sessions |
+| MCP servers | No; rejects non-empty values | Per-session mounting, stdio and HTTP, isolated between sessions; a server that fails to start is reported as a failed card and retried in the background, and `/mcp` shows the live status |
 | Context usage | No | `usage_update` progress indicator |
 | Unsaved buffers | No | Routes `fs/read_text_file` through the editor |
 | Embedded context (`@` files) | No; `embeddedContext: false` | Fully inlined |

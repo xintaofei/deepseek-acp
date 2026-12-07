@@ -174,15 +174,112 @@ describe('TC-MCP-09 卡住的 MCP 调用由取消终结，而不是靠计时器'
   }, 30_000)
 })
 
-describe('TC-MCP-05 启动失败使 session/new 显式失败', () => {
-  it('server 起不来时整个 session/new 失败，而不是给一个静默缺工具的会话', async () => {
+describe('TC-MCP-05 启动失败看得见，但不拖垮会话', () => {
+  /** 某会话收到的启动失败卡片（线上原样）。 */
+  const startupReports = (h: Awaited<ReturnType<typeof createHarness>>, sessionId: string) =>
+    h.wire
+      .filter((p) => p.sessionId === sessionId && p.update['sessionUpdate'] === 'tool_call')
+      .map((p) => p.update)
+      .filter((u) => String(u['title']).endsWith('__startup'))
+
+  it('起不来的 server 报成一张失败的工具卡片，会话照常建好，别的 server 的工具都在', async () => {
     const h = await createHarness()
-    await expect(
-      h.acp.request('session/new', {
-        cwd: tmpdir(),
-        mcpServers: [stdio('broken', 'never', true)],
-      }),
-    ).rejects.toThrow()
+    const { sessionId } = await h.acp.request('session/new', {
+      cwd: tmpdir(),
+      mcpServers: [stdio('broken', 'never', true), stdio('good', 'tool_ok')],
+    })
+    expect(mcpTools(h, sessionId)).toEqual(['mcp__a1_good__tool_ok'])
+
+    await waitFor(() => startupReports(h, sessionId).length > 0, 5_000, 'startup report')
+    const [report, ...rest] = startupReports(h, sessionId)
+    expect(rest).toEqual([])
+    // 标题用客户端声明时的名字，不是带会话前缀的那个。
+    expect(report).toMatchObject({ title: 'mcp__broken__startup', kind: 'other', status: 'failed' })
+    expect(String(report?.['toolCallId'])).toMatch(/^mcp_startup\.broken\./)
+    expect(JSON.stringify(report?.['content'])).toContain('`broken` 没有启动成功')
+    h.disposeBridge()
+  }, 30_000)
+
+  it('session/load：报告排在全部重放之后', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsacp-mcp-load-'))
+    const first = await createHarness({ sessionsRoot: root })
+    const { sessionId } = await first.acp.request('session/new', { cwd: tmpdir(), mcpServers: [] })
+    await first.acp.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] })
+    await first.retire()
+
+    const h = await createHarness({ sessionsRoot: root })
+    await h.acp.request('session/load', { sessionId, cwd: tmpdir(), mcpServers: [stdio('broken', 'never', true)] })
+    const mine = h.wire.filter((p) => p.sessionId === sessionId).map((p) => p.update)
+    const at = mine.findIndex((u) => u['title'] === 'mcp__broken__startup')
+    expect(at).toBeGreaterThan(mine.findIndex((u) => u['sessionUpdate'] === 'user_message_chunk'))
+    expect(mine.slice(at + 1).filter((u) => u['sessionUpdate'] === 'agent_message_chunk')).toEqual([])
+    h.disposeBridge()
+  }, 30_000)
+
+  it('列模型目录慢的时候，报告仍排在 session/new 与 session/fork 的应答之后', async () => {
+    // 「应答之后」是一个宏任务；排队之后再 await，定时器会在等的途中先触发。
+    const h = await createHarness()
+    h.llm.listModelsDelayMs = 30
+    /** 写出顺序里，这个会话的第一条更新是不是排在介绍它的那条应答后面。 */
+    const updatesFollowResponse = (sessionId: string): boolean => {
+      const response = h.wireLog.findIndex(
+        (m) => 'result' in m && (m['result'] as { sessionId?: unknown } | null)?.sessionId === sessionId,
+      )
+      const update = h.wireLog.findIndex(
+        (m) => m['method'] === 'session/update' && (m['params'] as { sessionId?: unknown }).sessionId === sessionId,
+      )
+      return response >= 0 && update > response
+    }
+
+    const created = await h.acp.request('session/new', { cwd: tmpdir(), mcpServers: [stdio('broken', 'never', true)] })
+    await waitFor(() => startupReports(h, created.sessionId).length > 0, 5_000, 'new report')
+    expect(updatesFollowResponse(created.sessionId)).toBe(true)
+
+    const child = await h.acp.request('session/fork', {
+      sessionId: created.sessionId,
+      cwd: tmpdir(),
+      mcpServers: [stdio('broken', 'never', true)],
+    })
+    await waitFor(() => startupReports(h, child.sessionId).length > 0, 5_000, 'fork report')
+    expect(updatesFollowResponse(child.sessionId)).toBe(true)
+    h.disposeBridge()
+  }, 30_000)
+
+  it('全都连上了就不报', async () => {
+    const h = await createHarness()
+    const { sessionId } = await h.acp.request('session/new', { cwd: tmpdir(), mcpServers: [stdio('good', 'tool_ok')] })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(startupReports(h, sessionId)).toEqual([])
+    h.disposeBridge()
+  }, 30_000)
+
+  it('/mcp 列出每个 server 的现状，不进模型；斜杠目录里只在挂了 server 的会话出现', async () => {
+    const h = await createHarness()
+    const seen: { sessionUpdate: string; availableCommands?: { name: string }[] }[] = []
+    h.onUpdate((u) => seen.push(u as never))
+    const plain = await h.acp.request('session/new', { cwd: tmpdir(), mcpServers: [] })
+    const { sessionId } = await h.acp.request('session/new', {
+      cwd: tmpdir(),
+      mcpServers: [stdio('broken', 'never', true), stdio('good', 'tool_ok')],
+    })
+    await waitFor(() => h.updates.some((u) => u.sessionId === sessionId && u.kind === 'available_commands_update'), 5_000, 'commands')
+    const catalogs = h.updates.filter((u) => u.kind === 'available_commands_update').map((u) => u.sessionId)
+    expect(catalogs).toEqual([sessionId])
+    expect(plain.sessionId).not.toBe(sessionId)
+    const catalog = seen.find((u) => u.sessionUpdate === 'available_commands_update')
+    expect(catalog?.availableCommands?.map((c) => c.name)).toEqual(['mcp'])
+
+    const calls = h.llm.calls
+    const res = await h.acp.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: '/mcp' }] })
+    expect(res.stopReason).toBe('end_turn')
+    expect(h.llm.calls).toBe(calls)
+    const reply = h.updates.filter((u) => u.sessionId === sessionId && u.kind === 'agent_message_chunk').at(-1)?.text ?? ''
+    expect(reply).toContain('`good`：已连接，1 个工具')
+    expect(reply).toMatch(/`broken`：(连接失败|重试次数用完|正在连接)/)
+
+    // 没挂 server 的会话：`/mcp` 照旧是普通文本，进模型。
+    await h.acp.request('session/prompt', { sessionId: plain.sessionId, prompt: [{ type: 'text', text: '/mcp' }] })
+    expect(h.llm.calls).toBe(calls + 1)
     h.disposeBridge()
   }, 30_000)
 })
@@ -303,7 +400,7 @@ describe('TC-MCP-07 不支持的传输显式拒绝', () => {
       url: 'https://example.com/mcp',
       headers: { 'X-Key': 'v' },
       toolCallTimeoutMs: TIMER_CEILING_MS,
-      failOnStartupError: true,
+      failOnStartupError: false,
     })
   })
 

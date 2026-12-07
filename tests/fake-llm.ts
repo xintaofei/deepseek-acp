@@ -179,7 +179,11 @@ export class FakeLlmAdapter extends LlmAdapter {
    */
   offerVisionModel = false
 
+  /** 列模型目录前等多久（毫秒）：模拟要走网络的目录。 */
+  listModelsDelayMs = 0
+
   override async listModels(provider: string) {
+    if (this.listModelsDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.listModelsDelayMs))
     return [
       { provider, id: FAKE_MODEL, name: FAKE_MODEL },
       { provider, id: FAKE_MODEL_ALT, name: FAKE_MODEL_ALT },

@@ -16,6 +16,7 @@ import { FailureTracker } from '../mapping/session-failure.js'
 import { ToolPresenter } from '../presentation/presenter.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
+import { mcpStartupReports, mcpViews } from './mcp-status.js'
 import { optionsFor } from './session-config.js'
 
 /**
@@ -82,6 +83,7 @@ export async function handleNewSession(
     stream,
     failures: new FailureTracker(),
     cursors: new CursorTracker(),
+    mcp: mcpViews(params.mcpServers, seq, handle.mcpServers),
     inflight: undefined,
   }
   bridge.table.add(record)
@@ -89,12 +91,17 @@ export async function handleNewSession(
   // 命令目录只能经 `available_commands_update` 给出（应答里没有这个字段），
   // 而这条更新必须排在应答之后 —— 会话 id 是应答首次告知客户端的。
   const commands = await commandsUpdate(bridge, record)
-  if (commands !== undefined) bridge.notifyAfterResponse(sessionId, commands)
 
   // 配置项**随应答一起给出**——ACP 没有「支持配置项」的能力位，带回 `configOptions`
   // 就是声明方式。空数组等价于「本会话没有可配置项」。
   const options = await optionsFor(bridge, record)
   const modes = modeStateFor(bridge.port.modes, handle.agent)
+
+  // 「应答之后」靠的是一个宏任务（见 `notifyAfterResponse`），所以排队必须在**最后一个
+  // await 之后**：排完再等列模型目录，定时器就会在等的途中先触发，更新跑到应答前面去。
+  if (commands !== undefined) bridge.notifyAfterResponse(sessionId, commands)
+  // 没连上的 MCP server 各报一张失败卡片，同样排在应答之后。
+  for (const report of mcpStartupReports(record.mcp)) bridge.notifyAfterResponse(sessionId, report)
   return {
     sessionId,
     ...(options.length > 0 ? { configOptions: options } : {}),

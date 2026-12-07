@@ -37,7 +37,7 @@ export type McpMountSpec =
       readonly args: string[]
       readonly env: Record<string, string>
       readonly toolCallTimeoutMs: number
-      readonly failOnStartupError: true
+      readonly failOnStartupError: false
     }
   | {
       readonly transport: 'streamable-http'
@@ -45,7 +45,7 @@ export type McpMountSpec =
       readonly url: string
       readonly headers: Record<string, string>
       readonly toolCallTimeoutMs: number
-      readonly failOnStartupError: true
+      readonly failOnStartupError: false
     }
 
 /** 翻译失败：客户端送来了本部署无法承载的 server。 */
@@ -61,8 +61,11 @@ function toRecord(pairs: readonly { name: string; value: string }[]): Record<str
 /**
  * 翻译一个 ACP MCP server 声明。
  *
- * `failOnStartupError` 恒为 true：MCP server 起不来时，客户端配了工具而模型看不见
- * 它们，表现是「模型莫名其妙不会用 github」——比 `session/new` 直接失败难查得多。
+ * `failOnStartupError` 恒为 false：一个 server 起不来不拖垮整个会话——上游照样等完
+ * 第一次连接、之后在后台按退避重连。起不来的那个由协议层报成一张失败的工具卡片
+ * （`mcp__<server>__startup`，与 codex-acp 同形），`/mcp` 随时看现状，见
+ * `src/protocol/mcp-status.ts`。只是静默地少几个工具的话，表现是「模型莫名其妙不会
+ * 用 github」，那才是难查的。
  *
  * `toolCallTimeoutMs` 每条都显式给出，理由见 {@link MCP_TOOL_CALL_TIMEOUT_MS}：
  * 漏掉这个字段不会报错，只会静默退回上游那个 60 s 默认值。
@@ -83,7 +86,7 @@ export function toMountSpec(server: McpServer, sessionSeq: number): McpMountSpec
       args: [...server.args],
       env: toRecord(server.env),
       toolCallTimeoutMs: MCP_TOOL_CALL_TIMEOUT_MS,
-      failOnStartupError: true,
+      failOnStartupError: false,
     }
   }
 
@@ -94,7 +97,7 @@ export function toMountSpec(server: McpServer, sessionSeq: number): McpMountSpec
       url: server.url,
       headers: toRecord(server.headers),
       toolCallTimeoutMs: MCP_TOOL_CALL_TIMEOUT_MS,
-      failOnStartupError: true,
+      failOnStartupError: false,
     }
   }
 

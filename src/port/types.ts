@@ -11,6 +11,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ClientTextReader } from '../composition/session-fs.js'
+import type { MountedMcpServer } from '../mcp/mount.js'
 import type { McpMountSpec } from '../mcp/spec.js'
 import type { ToolLookup } from '../presentation/presenter.js'
 import type { TurnCursor } from '../session/cursors.js'
@@ -30,6 +31,11 @@ export interface AgentHandle {
   readonly dispose: () => Promise<void>
   /** 本会话的运行时控制面（US-16 / US-17） */
   readonly controls: SessionControls
+  /**
+   * 这次装配挂上的 MCP server，与请求里的声明同序。没挂的、或会话本来就开着而没有
+   * 重新装配时为空。
+   */
+  readonly mcpServers: readonly MountedMcpServer[]
 }
 
 /**

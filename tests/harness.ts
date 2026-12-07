@@ -140,6 +140,8 @@ export interface TestHarness {
    * 只有主连接的。
    */
   wire: { sessionId: string; update: Record<string, unknown> }[]
+  /** agent 写出的每一条 JSON-RPC 消息（请求、应答、通知），按写出顺序；只有主连接的 */
+  wireLog: Record<string, unknown>[]
   /** 改写客户端如何应答授权请求 */
   setPermissionResponder: (responder: PermissionResponder) => void
   /** 卸载 bridge 插件——即「仅 ACP 的 HMR 释放」路径 */
@@ -524,7 +526,10 @@ export async function createHarness(
 
   // agent 发给客户端的原始 `session/update` 参数（见 `pipePair` 的 tap）。
   const wire: { sessionId: string; update: Record<string, unknown> }[] = []
+  // agent 写出的每一条消息（请求、应答、通知），按写出顺序。
+  const wireLog: Record<string, unknown>[] = []
   const { a: agentSide, b: clientSide } = pipePair((message) => {
+    wireLog.push(message as Record<string, unknown>)
     const m = message as { method?: string; params?: { sessionId: string; update: Record<string, unknown> } }
     if (m.method === 'session/update' && m.params !== undefined) wire.push(m.params)
   })
@@ -662,6 +667,7 @@ export async function createHarness(
       rawSinks.push(sink)
     },
     wire,
+    wireLog,
     setFsReadResponder: (next: FsReadResponder) => {
       fsReadResponder = next
     },
