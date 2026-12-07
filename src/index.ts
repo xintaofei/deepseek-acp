@@ -316,6 +316,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     const conn = connection
     return askUser(request, {
       elicitation: bridge.elicitation,
+      air: bridge.airClient,
       ...(conn === undefined
         ? {}
         : {

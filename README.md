@@ -67,7 +67,7 @@ humans.
 | In-session model switching | No | Model, reasoning level, and file-permission selectors; AIR clients also get recommended values (`recommendedValue`) and the reasoning levels of each model |
 | Slash commands | No | Command catalog; commands do not enter model context |
 | Skills | No | Loaded by the model on demand; user-invocable skills appear in slash completion |
-| Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients |
+| Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients; AIR clients get an "Other" box next to each choice question |
 | MCP servers | No; rejects non-empty values | Per-session mounting, stdio and HTTP, isolated between sessions |
 | Context usage | No | `usage_update` progress indicator |
 | Unsaved buffers | No | Routes `fs/read_text_file` through the editor |
