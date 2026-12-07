@@ -264,7 +264,66 @@ export class FakeLlmAdapter extends LlmAdapter {
   /** 每次 stream 收到的图片里，已被 `image/offload` 换成占位的张数。 */
   offloadedImagesUsed: number[] = []
 
+  /**
+   * 「预测下一条输入」那次取样（`purpose: 'prompt-suggestion'`）的回答正文。
+   *
+   * 默认 `{"suggestion":null}`：不预测，于是什么都不发。这个功能默认开着，AIR 客户端的
+   * 用例每一轮之后都会来取样；默认不预测，那些用例看到的更新序列就和没有这个功能时一样。
+   */
+  suggestionReply = '{"suggestion":null}'
+  /** 置位后取样以这个失败收尾 */
+  suggestionFailure: LlmFailure | undefined
+  /** 取样回答之前等多久（毫秒），可被取消 */
+  suggestionDelayMs = 0
+  /**
+   * 置位后取样**不理会取消**，等满 {@link suggestionDelayMs} 照常作答。真实适配器不保证
+   * 取消立刻生效：请求已经在路上时，回答照样会回来。
+   */
+  suggestionIgnoresAbort = false
+  /** 取样的结束原因；默认正常结束 */
+  suggestionFinish: FinishReason = { kind: 'stop' }
+  /**
+   * 每次取样收到的请求。**不**记进 {@link calls}、{@link historiesUsed} 这些——它们断的是
+   * 对话本身的请求。
+   */
+  suggestionRequests: GenerateOptions[] = []
+  /** 被取消（作废）的取样次数 */
+  suggestionsAborted = 0
+
+  async *#suggest(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.suggestionRequests.push(options)
+    // 回答在收到请求时就定下：等待期间用例改了 `suggestionReply`，那是给下一次取样的。
+    const reply = this.suggestionReply
+    if (this.suggestionDelayMs > 0) {
+      const aborted = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), this.suggestionDelayMs)
+        if (this.suggestionIgnoresAbort) return
+        options.signal?.addEventListener('abort', () => {
+          clearTimeout(timer)
+          resolve(true)
+        }, { once: true })
+      })
+      if (aborted) {
+        this.suggestionsAborted += 1
+        yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'aborted', code: 'ABORTED' } } }
+        return
+      }
+    }
+    if (this.suggestionFailure !== undefined) {
+      yield { type: 'finish', reason: { kind: 'error', failure: this.suggestionFailure } }
+      return
+    }
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text: reply }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: reply } }
+    yield { type: 'finish', reason: this.suggestionFinish }
+  }
+
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    if (options.purpose === 'prompt-suggestion') {
+      yield* this.#suggest(options)
+      return
+    }
     this.calls += 1
     this.modelsUsed.push(options.model)
     this.providersUsed.push(options.provider)

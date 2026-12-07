@@ -110,6 +110,12 @@ export function clientSupportsCursors(params: InitializeRequest): boolean {
   return typeof cursors === 'object' && cursors !== null && !Array.isArray(cursors)
 }
 
+/** 客户端是否声明了 `session.promptSuggestions`（ACP 规定：没声明不得发 `prompt_suggestions_update`）。 */
+export function clientSupportsPromptSuggestions(params: InitializeRequest): boolean {
+  const suggestions = params.clientCapabilities?.session?.promptSuggestions
+  return typeof suggestions === 'object' && suggestions !== null && !Array.isArray(suggestions)
+}
+
 export function clientSupportsCompaction(params: InitializeRequest): boolean {
   const compaction = params.clientCapabilities?.session?.compaction
   return compaction !== undefined && compaction !== null

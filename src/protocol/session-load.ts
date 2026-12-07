@@ -25,6 +25,7 @@ import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { mcpStartupReports, mcpViews } from './mcp-status.js'
+import { promptSuggestionsFor } from './prompt-suggestions.js'
 import { optionsFor } from './session-config.js'
 import { replayCursorUpdate } from './session-cursors.js'
 import { rethrowMissingSession } from './session-missing.js'
@@ -129,6 +130,7 @@ async function restoreLocked(bridge: Bridge, params: RestoreParams, method: stri
     failures: new FailureTracker(),
     cursors: new CursorTracker(),
     mcp: mcpViews(params.mcpServers ?? [], seq, handle.mcpServers),
+    suggestions: promptSuggestionsFor(bridge, sessionId, handle),
     inflight: undefined,
   }
   bridge.table.add(record)

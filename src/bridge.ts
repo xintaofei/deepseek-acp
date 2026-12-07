@@ -18,6 +18,11 @@ export interface AcpBridgeConfig {
   provider?: string
   /** 创建会话使用的模型 */
   model?: string
+  /**
+   * 预测下一条输入（见 `src/protocol/prompt-suggestions.ts`）；缺省开，`false` 关。CLI 从
+   * `DEEPSEEK_ACP_PROMPT_SUGGESTIONS` 读。
+   */
+  promptSuggestions?: boolean
 }
 
 /** 处理器共享的运行时。 */
@@ -64,6 +69,8 @@ export interface Bridge {
   recommendedValue: boolean
   /** 客户端是否声明了 `session.cursors`：宣告会话游标（`cursor_update`，见 mapping/cursors.ts） */
   cursors: boolean
+  /** 客户端是否声明了 `session.promptSuggestions`：预测下一条输入走 `prompt_suggestions_update` */
+  promptSuggestions: boolean
   /**
    * 取这个会话的文本读委托（US-25）；客户端没声明 `fs.readTextFile` 时返回
    * `undefined`，会话就全程走磁盘。

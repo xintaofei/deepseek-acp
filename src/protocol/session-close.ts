@@ -33,6 +33,7 @@ export async function handleCloseSession(
 
   // 先摘表、再取消、最后 await 释放。顺序是有意的：摘表是同步的，所以从这一刻
   // 起新到的事件与新的 prompt 都不会再路由到它；而释放期间上游仍可能吐事件。
+  record.suggestions?.dispose()
   bridge.port.driver.cancel(record.handle.agent)
   // 立刻结算在途 prompt。**这不是唯一出口**：`handlePrompt` 挂在 `whenIdle` 上的
   // 回调最终也会把它判成 `cancelled`（走「无相关联的回合结束」那一支）。区别在

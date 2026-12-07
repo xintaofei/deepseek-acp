@@ -13,7 +13,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { SANDBOX_MODES, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
-import { ReasoningEffortId, createSystemMessage, createUserMessage, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import {
+  BlockAssembler,
+  ReasoningEffortId,
+  createSystemMessage,
+  createUserMessage,
+  type GenerateOptions,
+  type LlmResolvedModelInfo,
+} from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 // 分叉时要给出继承前缀的长度，而那是个 branded number：裸 `seed.length` 编译不过。
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
@@ -73,10 +80,18 @@ import type {
   SessionControls,
   SessionPresence,
   SessionSummary,
+  SamplePlane,
   SkillPlane,
   TitlePlane,
 } from './types.js'
 import { TitleInvalid } from './types.js'
+
+declare module '@deepseek-ai/dsh-llm/types' {
+  interface LlmRequestPurposeMap {
+    /** 预测下一条输入的那次取样，见 `SamplePlane` */
+    'prompt-suggestion': true
+  }
+}
 
 /** 本插件需要注入的服务名。 */
 export const REQUIRED_SERVICES = ['agents'] as const
@@ -897,6 +912,39 @@ export function createInProcessPort(ctx: Context): HarnessPort {
           },
         }
 
+  // ── 一次性取样（预测下一条输入）────────────────────────────────────
+  const sampler: SamplePlane | undefined =
+    ctx.get('llm') === undefined
+      ? undefined
+      : {
+          async sample(agent, instruction, signal) {
+            const llm = ctx.get('llm')
+            const session = agent.session
+            // 上一次主请求定下的路由、调用参数与工具表。照抄它们（而不是会话**此刻**选中的
+            // 模型）是为了前缀缓存：换了模型或参数，缓存就不认这段前缀了。
+            const header = session.requestHeader()
+            if (llm === undefined || header === undefined) return undefined
+            const options: GenerateOptions = {
+              ...header.config,
+              messages: [...session.deriveMessages(), { role: 'user', content: [{ type: 'text', text: instruction }] }],
+              toolHistory: session.toolHistory(),
+              ...(header.tools === undefined ? {} : { tools: [...header.tools] }),
+              sessionId: session.id,
+              purpose: 'prompt-suggestion',
+              signal,
+            }
+            const assembler = new BlockAssembler()
+            for await (const chunk of llm.stream(options)) assembler.push(chunk)
+            const finish = assembler.finish
+            if (finish.kind === 'error') throw new Error(finish.failure.message)
+            if (finish.kind !== 'stop') return undefined
+            return assembler
+              .blocks()
+              .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+              .join('')
+          },
+        }
+
   return {
     tools,
     catalog,
@@ -905,6 +953,7 @@ export function createInProcessPort(ctx: Context): HarnessPort {
     providers,
     images,
     titles,
+    sampler,
     modes,
     sandboxModes: ctx.get('sandboxPolicy') === undefined ? [] : SANDBOX_MODES,
     listProviders() {

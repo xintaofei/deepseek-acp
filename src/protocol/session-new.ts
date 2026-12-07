@@ -17,6 +17,7 @@ import { ToolPresenter } from '../presentation/presenter.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { mcpStartupReports, mcpViews } from './mcp-status.js'
+import { promptSuggestionsFor } from './prompt-suggestions.js'
 import { optionsFor } from './session-config.js'
 
 /**
@@ -84,6 +85,7 @@ export async function handleNewSession(
     failures: new FailureTracker(),
     cursors: new CursorTracker(),
     mcp: mcpViews(params.mcpServers, seq, handle.mcpServers),
+    suggestions: promptSuggestionsFor(bridge, sessionId, handle),
     inflight: undefined,
   }
   bridge.table.add(record)

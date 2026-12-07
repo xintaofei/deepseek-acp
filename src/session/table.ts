@@ -17,6 +17,7 @@ import type { UsageTally } from '../mapping/quota.js'
 import type { FailureTracker, SessionFailureRecord } from '../mapping/session-failure.js'
 import type { AgentHandle } from '../port/types.js'
 import type { McpServerView } from '../protocol/mcp-status.js'
+import type { PromptSuggestions } from '../protocol/prompt-suggestions.js'
 import type { ToolPresenter } from '../presentation/presenter.js'
 
 /** 一次在途 prompt 的结算状态。 */
@@ -69,6 +70,8 @@ export interface SessionRecord {
   readonly cursors: CursorTracker
   /** 这次装配挂上的 MCP server（见 protocol/mcp-status.ts） */
   readonly mcp: readonly McpServerView[]
+  /** 预测下一条输入；功能关着或客户端不收时 undefined（见 protocol/prompt-suggestions.ts） */
+  readonly suggestions: PromptSuggestions | undefined
   inflight: InflightPrompt | undefined
 }
 

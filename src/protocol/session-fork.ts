@@ -35,6 +35,7 @@ import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { mcpStartupReports, mcpViews } from './mcp-status.js'
+import { promptSuggestionsFor } from './prompt-suggestions.js'
 import { optionsFor } from './session-config.js'
 import { rethrowMissingSession } from './session-missing.js'
 
@@ -148,7 +149,7 @@ export async function handleForkSession(
   const cwd = handle.cwd ?? params.cwd
   const presenter = new ToolPresenter(bridge.port.tools, bridge.warn, handle.agent)
   const stream = new AssistantStreamRelay()
-  const record = { acpSessionId: sessionId, seq, handle, cwd, presenter, stream, failures: new FailureTracker(), cursors: new CursorTracker(), mcp: mcpViews(params.mcpServers ?? [], seq, handle.mcpServers), inflight: undefined }
+  const record = { acpSessionId: sessionId, seq, handle, cwd, presenter, stream, failures: new FailureTracker(), cursors: new CursorTracker(), mcp: mcpViews(params.mcpServers ?? [], seq, handle.mcpServers), suggestions: promptSuggestionsFor(bridge, sessionId, handle), inflight: undefined }
   bridge.table.add(record)
 
   // 与 `session/new` 一样延后到应答之后：子会话 id 是这次应答**首次**告知客户端

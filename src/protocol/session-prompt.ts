@@ -232,6 +232,10 @@ export async function handlePrompt(
     throw internalError('prompt was not queued: the agent was disposed outside the bridge')
   }
 
+  // 新的输入用掉了输入框里的预测（命令也算：用户没接受它），而手上那条是为上一轮之后预测的。
+  // 撤回排在这一轮的任何更新之前。
+  record.suggestions?.clear()
+
   // 命令面优先：`/` 开头且解析得到的输入不进模型（US-18）。判定交给上游的
   // 注册表，本层不自己认斜杠——两处各判一次迟早会分叉。
   //
@@ -306,5 +310,20 @@ export async function handlePrompt(
     })
   })
 
-  return finish(stopReason, inflight)
+  const response = finish(stopReason, inflight)
+  if (shouldPredict(bridge, record, stopReason, inflight)) record.suggestions?.turnCompleted()
+  return response
+}
+
+/**
+ * 这一轮之后要不要预测下一条输入：只在正常答完时。出错、拒答、被截断、取消的回合都不预测；plan mode 下也不——那时用户下一步是批准或改计划，
+ * 不是一条新的请求。会话在这一轮里被关掉的也不。
+ */
+function shouldPredict(bridge: Bridge, record: SessionRecord, stopReason: StopReason, inflight: InflightPrompt): boolean {
+  // 只看 stop reason 不够：出错、拒答都映射成 `end_turn`。只看回合的结束原因也不够：
+  // `session/cancel` 可能赶在 turn/end 之后、整体静默之前到，应答是 `cancelled`。
+  if (stopReason !== 'end_turn' || inflight.endReason?.kind !== 'completed') return false
+  if (bridge.table.get(record.acpSessionId) !== record) return false
+  const mode = bridge.port.modes?.get(record.handle.agent)
+  return !(mode?.pending ?? mode?.active ?? false)
 }

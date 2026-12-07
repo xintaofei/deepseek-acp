@@ -502,6 +502,25 @@ export interface TitlePlane {
   renameLive(sessionId: SessionId, title: string): Promise<string | undefined>
 }
 
+/**
+ * 会话之外的一次性取样：拿这条会话的整段对话再问模型一句，答案不进会话日志。
+ *
+ * 「预测下一条输入」用它（见 `src/session/prompt-suggestions.ts`）。请求照抄这条会话上一次
+ * 主请求的路由、调用参数与工具表，消息是会话此刻推导出的历史再接一条用户消息——前缀与
+ * 主请求逐字一致，provider 的前缀缓存因此命中，多花的只是那一句指令和回答。
+ */
+export interface SamplePlane {
+  /**
+   * @param agent - 会话的 agent
+   * @param instruction - 接在历史后面的那条用户消息
+   * @param signal - 取消
+   * @returns 模型回答的正文；会话还没发过一次主请求、或模型没有正常答完（调了工具、被截断）
+   *   时 undefined
+   * @throws 请求失败
+   */
+  sample(agent: Agent, instruction: string, signal: AbortSignal): Promise<string | undefined>
+}
+
 /** 协议层可见的全部宿主能力。 */
 export interface HarnessPort {
   readonly sessions: SessionLifecycle
@@ -533,6 +552,8 @@ export interface HarnessPort {
   readonly images: ImagePlane | undefined
   /** 会话改名（`session/set_title`）；组合没挂 `dsh-session-title` 时缺席 */
   readonly titles: TitlePlane | undefined
+  /** 一次性取样；组合没挂 LLM 运行时时缺席 */
+  readonly sampler: SamplePlane | undefined
   /**
    * 当前注册着适配器的全部 provider 路由。
    *

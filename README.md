@@ -69,6 +69,7 @@ humans.
 | Skills | No | Loaded by the model on demand; user-invocable skills appear in slash completion |
 | Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients; AIR clients get an "Other" box next to each choice question |
 | MCP servers | No; rejects non-empty values | Per-session mounting, stdio and HTTP, isolated between sessions; a server that fails to start is reported as a failed card and retried in the background, and `/mcp` shows the live status |
+| Predicted next prompt | No | After a turn completes, one extra model call predicts your next message and the client shows it in the empty input box; on by default, see below |
 | Context usage | No | `usage_update` progress indicator |
 | Unsaved buffers | No | Routes `fs/read_text_file` through the editor |
 | Embedded context (`@` files) | No; `embeddedContext: false` | Fully inlined |
@@ -97,6 +98,16 @@ declare the JetBrains AIR `sessionFailure` extension get retries, failures, and 
 structured transcript records: one incident updates in place ("retrying" → "failed"), carries
 retry / login / new-session actions, and is replayed on load. A failed turn then ends with
 `end_turn` plus the record instead of a JSON-RPC error.
+
+**Predicted next prompt.** After a turn completes normally, the agent asks the model once more for
+the message you are most likely to send next, and the client offers it in the empty input box. You
+can accept it, edit it, or ignore it; it is never sent on its own. It is sent as
+`prompt_suggestions_update` to clients that declare `session.promptSuggestions`, and as
+`session_info_update._meta.promptSuggestions` to JetBrains AIR clients; other clients get nothing
+and no extra request is made. There is no prediction after a failed, cancelled, truncated, or
+refused turn, after a slash command, or in plan mode, and your next message withdraws the previous
+one. The extra request reuses the conversation's prefix, so it is mostly a prompt-cache hit, but it
+is still one more billed request per turn: set `DEEPSEEK_ACP_PROMPT_SUGGESTIONS=false` to turn it off.
 
 **Sandboxing.** Commands and file operations share the same boundary. The default mode is
 `workspace-write`, with writable roots set to `{session cwd, system temporary directory}`. Shell

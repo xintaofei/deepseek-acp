@@ -62,6 +62,7 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 | 技能（skills） | ✗ | ✅ 模型按需加载；用户可调用的进斜杠补全 |
 | 模型向你提问 | ✗ | ✅ 表单征询；客户端不支持时降级成按钮；AIR 客户端的选项题旁边多一个「其他」框 |
 | MCP server | ✗ 非空即拒绝 | ✅ 按会话挂载，stdio + HTTP，会话间隔离；起不来的报成一张失败卡片、后台重试，`/mcp` 看现状 |
+| 预测下一条输入 | ✗ | ✅ 一轮答完多调一次模型，猜你下一句要说什么，客户端放进空输入框；默认开，见下 |
 | 上下文用量 | ✗ | ✅ `usage_update` 进度条 |
 | 读未保存的缓冲区 | ✗ | ✅ `fs/read_text_file` 改道到编辑器 |
 | 内嵌上下文（@ 文件） | ✗ `embeddedContext: false` | ✅ 整段内联 |
@@ -96,6 +97,13 @@ WSL、FAT、Everyone ACL 或硬链接边界；沙箱不可用时会拒绝执行�
 
 **内置工具**：平台 shell（Windows 为 `pwsh`，Linux/macOS 为 `bash`）、`read`、`write`、`edit`、`glob`、`grep`、`todo_write`、
 `ask_user_question`、`exit_plan_mode`，以及**按机器现有情况**决定的 `lsp`（见下）。
+
+**预测下一条输入。** 一轮正常答完后，再问模型一次「你接下来最可能发什么」，客户端把它放进空着的
+输入框。你可以接受、改、或者不理，它不会自己发出去。声明了 `session.promptSuggestions` 的客户端收到
+`prompt_suggestions_update`，JetBrains AIR 客户端收到 `session_info_update._meta.promptSuggestions`；
+别的客户端什么都收不到，也不会多发这次请求。出错、取消、被截断、拒答的回合之后不预测，slash 命令
+之后和 plan mode 下也不预测；你发下一条消息时先撤回上一条预测。这次请求复用对话前缀，基本命中
+前缀缓存，但每轮仍多一次计费请求：设 `DEEPSEEK_ACP_PROMPT_SUGGESTIONS=false` 关掉。
 
 **上下文压缩。** 长会话撞到窗口上限时自动把较早的一段总结成一条替换消息，而不是让下一次
 请求以「上下文超限」失败；也可以手动敲 `/compact`。声明了 `session.compaction` 的客户端会

@@ -36,6 +36,7 @@ import { handleResumeSession } from './protocol/session-resume.js'
 import {
   clientSupportsCompaction,
   clientSupportsCursors,
+  clientSupportsPromptSuggestions,
   clientSupportsNotices,
   clientSupportsElicitation,
   clientSupportsFsRead,
@@ -77,6 +78,7 @@ export const inject = ['agents']
 export const Config: Schema<AcpBridgeConfig> = Schema.object({
   provider: Schema.string(),
   model: Schema.string(),
+  promptSuggestions: Schema.boolean(),
 })
 
 /** 传输层注入点：测试用来替换 stdio，CLI 用来把连接寿命接到进程寿命上。 */
@@ -127,6 +129,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     airClient: false,
     recommendedValue: false,
     cursors: false,
+    promptSuggestions: false,
     readDelegate(sessionId: SessionId) {
       const conn = connection
       // 能力位在握手时定下（`fsRead`），连接在 `onConnect` 时捕获；两者都没有
@@ -361,6 +364,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       bridge.airClient = isAirClient(params.clientCapabilities?._meta)
       bridge.recommendedValue = air.has('recommendedValue')
       bridge.cursors = clientSupportsCursors(params)
+      bridge.promptSuggestions = clientSupportsPromptSuggestions(params)
       fsRead = clientSupportsFsRead(params)
       // 记一行客户端能力位：一切降级行为的排查都从这里开始。走 stderr（AC-G1），
       // 且只在挂了 exporter 的组合里可见——测试装配不挂，因此不吵。
@@ -436,6 +440,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     // 先停自己的活再 await：释放可能阻塞在持久化上，期间顶层 agent
     // 不该继续跑模型与工具调用。
     for (const record of records) {
+      record.suggestions?.dispose()
       port.driver.cancel(record.handle.agent)
       settlePrompt(record, 'cancelled')
     }

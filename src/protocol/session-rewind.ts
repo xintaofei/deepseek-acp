@@ -111,6 +111,8 @@ export function handleRewind(bridge: Bridge, request: RewindRequest): RewindResp
     if (outcome !== 'rewound') return { rewound: false, reason: 'beforeCompaction' }
     // 客户端丢掉了游标往后的实体：下一个 prompt 的游标锚在游标之前那个实体上。
     record.cursors.rewound(request.cursorId)
+    // 预测是为被退掉的那几轮做的。
+    record.suggestions?.clear()
     return { rewound: true }
   } catch (error: unknown) {
     if (error instanceof RewindPointUnresolved) throw invalidParams(error.message)

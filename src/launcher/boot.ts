@@ -60,6 +60,7 @@ import * as acpBridge from '../index.js'
 import { EXTRA_PLUGINS_ENV, mountExtraPlugins, parseExtraPlugins } from './extra-plugins.js'
 import { CREDENTIAL_REF } from './setup.js'
 import { installToolCallStreamGuard } from './tool-call-stream-guard.js'
+import { promptSuggestionsEnabled } from '../protocol/prompt-suggestions.js'
 
 /**
  * 部署 persona（system prompt 的 order-0 段）。
@@ -302,6 +303,8 @@ export async function mountDeepSeekProvider(ctx: Context, settings: AcpSettingsC
 export interface LauncherEnv {
   provider: string
   model: string
+  /** 预测下一条输入；`DEEPSEEK_ACP_PROMPT_SUGGESTIONS=false` 关 */
+  promptSuggestions: boolean
 }
 
 /**
@@ -315,6 +318,7 @@ export function readEnv(env: NodeJS.ProcessEnv): LauncherEnv {
   return {
     provider: env['DEEPSEEK_ACP_PROVIDER'] ?? DEFAULT_PROVIDER,
     model: env['DEEPSEEK_ACP_MODEL'] ?? DEFAULT_MODEL,
+    promptSuggestions: promptSuggestionsEnabled(env),
   }
 }
 
