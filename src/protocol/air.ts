@@ -15,7 +15,7 @@
 export const AIR_VERSION = 1
 
 /** 本 agent 实现、并在应答里回声的 AIR 扩展。 */
-export const AIR_CAPABILITIES = ['sessionRewind', 'sessionFailure'] as const
+export const AIR_CAPABILITIES = ['sessionRewind', 'sessionFailure', 'recommendedValue'] as const
 
 /**
  * 本 agent 认得、但**不回声**的 AIR 扩展：约定里它们只由客户端声明，agent 照做即可
@@ -37,18 +37,44 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+/** 客户端的 AIR 扩展块（`clientCapabilities._meta.jetbrains.air`）；不是对象时 undefined。 */
+function airBlock(meta: unknown): Record<string, unknown> | undefined {
+  return asRecord(asRecord(asRecord(meta)?.['jetbrains'])?.['air'])
+}
+
+/** 客户端声明的扩展名表；`version` 不是 ≥ 1 的整数或没有能力表时 undefined。 */
+function declaredAir(meta: unknown): readonly unknown[] | undefined {
+  const air = airBlock(meta)
+  const version = air?.['version']
+  const declared = air?.['capabilities']
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || !Array.isArray(declared)) {
+    return undefined
+  }
+  return declared
+}
+
+/**
+ * 客户端是不是 AIR 客户端：只看 AIR 扩展块**在不在**，不论版本、声明了哪些扩展
+ * （claude-agent-acp 与 codex-acp 都这样认）。
+ *
+ * 有些 AIR 数据不挂能力名，只发给 AIR 客户端（例如模型项上的 `reasoningEfforts`
+ * ——它只是多带数据，不改变任何已有字段的含义）。
+ * @param meta - `clientCapabilities._meta`
+ */
+export function isAirClient(meta: unknown): boolean {
+  return airBlock(meta) !== undefined
+}
+
 /**
  * 客户端声明了、本 agent 也实现了的 AIR 扩展。
  *
- * `version` 要求是 ≥ 1 的数：那是这个扩展块的版本号，缺了它说明不是按这份约定写的。
+ * `version` 要求是 ≥ 1 的整数：那是这个扩展块的版本号，缺了它说明不是按这份约定写的。
  * @param meta - `clientCapabilities._meta`
  * @returns 交集；客户端不是 AIR 时为空
  */
 export function negotiateAir(meta: unknown): ReadonlySet<AirCapability> {
-  const air = asRecord(asRecord(asRecord(meta)?.['jetbrains'])?.['air'])
-  const version = air?.['version']
-  const declared = air?.['capabilities']
-  if (typeof version !== 'number' || version < 1 || !Array.isArray(declared)) return new Set()
+  const declared = declaredAir(meta)
+  if (declared === undefined) return new Set()
   return new Set([...AIR_CAPABILITIES, ...AIR_CLIENT_ONLY].filter((name) => declared.includes(name)))
 }
 

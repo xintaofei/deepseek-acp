@@ -11,7 +11,7 @@ import type {
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams } from '../codec/errors.js'
-import type { ConfigInputs, RouteChoice } from '../config/options.js'
+import type { AirConfigInputs, ConfigInputs, Reasoning, RouteChoice } from '../config/options.js'
 import {
   MODEL_OPTION,
   REASONING_OPTION,
@@ -68,11 +68,36 @@ async function optionInputsFor(bridge: Bridge, record: SessionRecord): Promise<C
     provider === undefined || model === undefined
       ? undefined
       : await bridge.port.reasoningEfforts(provider, model)
+  const routes = await routesFor(bridge)
   return {
     controls: record.handle.controls,
-    routes: await routesFor(bridge),
+    routes,
     sandboxModes: bridge.port.sandboxModes,
     ...(reasoning === undefined ? {} : { reasoning }),
+    ...(bridge.airClient ? { air: await airInputsFor(bridge, routes) } : {}),
+  }
+}
+
+/**
+ * AIR 客户端的附加数据。
+ *
+ * 每条路由的档位表**并发**查：解析结果在端口里按路由缓存、失败也记住，所以只有
+ * 第一次组装会等；不是 AIR 客户端时根本不查。
+ */
+async function airInputsFor(bridge: Bridge, routes: readonly RouteChoice[]): Promise<AirConfigInputs> {
+  const routeReasoning = new Map<RouteChoice, Reasoning>()
+  await Promise.all(
+    routes.map(async (route) => {
+      routeReasoning.set(route, await bridge.port.reasoningEfforts(route.provider, route.model))
+    }),
+  )
+  return {
+    recommend: bridge.recommendedValue,
+    defaultRoute: {
+      ...(bridge.config.provider === undefined ? {} : { provider: bridge.config.provider }),
+      ...(bridge.config.model === undefined ? {} : { model: bridge.config.model }),
+    },
+    routeReasoning,
   }
 }
 

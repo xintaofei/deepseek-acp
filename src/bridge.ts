@@ -56,6 +56,13 @@ export interface Bridge {
   /** 客户端是否声明了 AIR 的 `loadReplayEnd`：`session/load` 重放完发一个结束标记 */
   loadReplayEnd: boolean
   /**
+   * 客户端是不是 AIR 客户端（不论声明了什么）：模型项的每个条目带上该模型的推理
+   * 档位表（`reasoningEfforts`）。
+   */
+  airClient: boolean
+  /** 客户端是否声明了 AIR 的 `recommendedValue`：模型与推理档位两个下拉带推荐值 */
+  recommendedValue: boolean
+  /**
    * 取这个会话的文本读委托（US-25）；客户端没声明 `fs.readTextFile` 时返回
    * `undefined`，会话就全程走磁盘。
    *

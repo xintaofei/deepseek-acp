@@ -9,6 +9,7 @@
 
 import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable'
 import type { SessionControls } from '../port/types.js'
+import { airMeta } from '../protocol/air.js'
 
 /** 模型选择的配置项 id。 */
 export const MODEL_OPTION = 'model'
@@ -150,6 +151,27 @@ export function decodeRouteValue(
   return routes.find((r) => r.model === value)
 }
 
+/** 某个模型的推理档位词表与适配器默认。 */
+export interface Reasoning {
+  readonly efforts: readonly { id: string; name: string; description?: string }[]
+  readonly defaultEffort?: string
+}
+
+/** AIR 客户端的配置项附加数据（见 {@link configOptions}）。 */
+export interface AirConfigInputs {
+  /**
+   * 客户端声明了 `recommendedValue`：模型与推理档位两个下拉带上推荐值。
+   */
+  readonly recommend: boolean
+  /** 部署的默认路由——新会话用的就是它，因而是模型下拉的推荐值 */
+  readonly defaultRoute?: { readonly provider?: string; readonly model?: string }
+  /**
+   * 每条路由的推理档位词表，与 `routes` 一一对应（同一个对象作键）。查不到的路由
+   * 不带 `reasoningEfforts`。
+   */
+  readonly routeReasoning: ReadonlyMap<RouteChoice, Reasoning>
+}
+
 /** 组装配置项所需的会话事实。 */
 export interface ConfigInputs {
   readonly controls: SessionControls
@@ -162,10 +184,11 @@ export interface ConfigInputs {
    *
    * **随模型而变**，不是全局常量：某些部署只剩 `off` 一项。
    */
-  readonly reasoning?: {
-    readonly efforts: readonly { id: string; name: string; description?: string }[]
-    readonly defaultEffort?: string
-  }
+  readonly reasoning?: Reasoning
+  /**
+   * AIR 客户端才有的附加数据；不是 AIR 客户端时缺席，配置项保持原来的形状。
+   */
+  readonly air?: AirConfigInputs
   /**
    * 判断沙箱文案用的平台；缺席时用 `process.platform`。
    *
@@ -184,7 +207,7 @@ export interface ConfigInputs {
  * @param reasoning - 当前模型的档位词表
  * @returns 哨兵取值；不需要这一项时 undefined
  */
-export function providerDefaultValue(reasoning: ConfigInputs['reasoning']): string | undefined {
+export function providerDefaultValue(reasoning: Reasoning | undefined): string | undefined {
   if (reasoning === undefined || reasoning.defaultEffort !== undefined || reasoning.efforts.length < 2) {
     return undefined
   }
@@ -192,6 +215,72 @@ export function providerDefaultValue(reasoning: ConfigInputs['reasoning']): stri
   let value = 'provider-default'
   while (reasoning.efforts.some((effort) => effort.id === value)) value += '-'
   return value
+}
+
+/**
+ * 推理档位下拉的全部选项；少于两档时 undefined（不 advertise 这个下拉）。
+ *
+ * 当前模型的下拉与 AIR 模型项上每个模型的 `reasoningEfforts` 共用它：后者说的是
+ * 「切到这个模型之后档位下拉里有哪些值」，两处各算一遍迟早会分叉。
+ */
+function effortChoices(
+  reasoning: Reasoning | undefined,
+): { value: string; name: string; description?: string }[] | undefined {
+  const efforts = reasoning?.efforts ?? []
+  // 只有一个候选时不 advertise：选不动的下拉框没有意义。
+  if (efforts.length < 2) return undefined
+  const choices = efforts.map((effort) => effortChoice(effort))
+  // 没有默认档时，请求会省略档位。给它单独的选项，避免界面显示一个并未发送的值。
+  const providerDefault = providerDefaultValue(reasoning)
+  if (providerDefault !== undefined) choices.unshift({ value: providerDefault, name: '由提供方决定' })
+  return choices
+}
+
+/**
+ * 推荐的推理档位：适配器报的默认档，且它确实是下拉里的一个值。
+ *
+ * 没报默认档时没有推荐——「由提供方决定」那一项不是一个档位，推荐它等于什么也没说。
+ */
+function recommendedEffort(reasoning: Reasoning | undefined, values: readonly string[]): string | undefined {
+  const effort = reasoning?.defaultEffort
+  return effort !== undefined && values.includes(effort) ? effort : undefined
+}
+
+/**
+ * AIR `reasoningEfforts`：某个模型被选中之后，档位下拉里会有哪些值、推荐哪一个。
+ *
+ * 不出下拉的模型（不到两档）不带这个键——客户端据此预先显示的东西，必须与切过去
+ * 之后真的出现的一致。
+ */
+function reasoningEffortsMeta(reasoning: Reasoning | undefined): Record<string, unknown> | undefined {
+  const choices = effortChoices(reasoning)
+  if (choices === undefined) return undefined
+  const values = choices.map((choice) => choice.value)
+  const recommended = recommendedEffort(reasoning, values)
+  return airMeta({ reasoningEfforts: { values, ...(recommended === undefined ? {} : { recommended }) } })
+}
+
+/**
+ * 部署默认路由在模型下拉里的取值；不在候选里时 undefined。
+ *
+ * 插件层的 provider 可以不配：那时只按模型 id 找，而且必须**唯一**命中——两个
+ * provider 各有一个同名模型时说不清推荐的是哪一个，宁可不推荐。
+ */
+function recommendedRoute(
+  route: AirConfigInputs['defaultRoute'],
+  routes: readonly RouteChoice[],
+  composite: boolean,
+): string | undefined {
+  if (route?.model === undefined) return undefined
+  const hits = routes.filter(
+    (r) => r.model === route.model && (route.provider === undefined || r.provider === route.provider),
+  )
+  return hits.length === 1 && hits[0] !== undefined ? routeValue(hits[0], composite) : undefined
+}
+
+/** 某个下拉上的 AIR `recommendedValue`。 */
+function recommendationMeta(value: string | undefined): { _meta?: Record<string, unknown> } {
+  return value === undefined ? {} : { _meta: airMeta({ recommendedValue: value }) }
 }
 
 /**
@@ -220,6 +309,12 @@ export function configOptions(inputs: ConfigInputs): SessionConfigOption[] {
             { provider: currentProvider, providerName: '', model: currentModel, modelName: '' },
             composite,
           )
+    const air = inputs.air
+    // AIR 客户端：每个模型条目带上切过去之后的档位表。
+    const entry = (r: RouteChoice): { value: string; name: string; _meta?: Record<string, unknown> } => {
+      const meta = air === undefined ? undefined : reasoningEffortsMeta(air.routeReasoning.get(r))
+      return { value: routeValue(r, composite), name: r.modelName, ...(meta === undefined ? {} : { _meta: meta }) }
+    }
     options.push({
       type: 'select',
       id: MODEL_OPTION,
@@ -232,28 +327,27 @@ export function configOptions(inputs: ConfigInputs): SessionConfigOption[] {
             // 变成一串路由 key，而客户端不会因此报错。
             group: provider,
             name: inputs.routes.find((r) => r.provider === provider)?.providerName ?? provider,
-            options: inputs.routes
-              .filter((r) => r.provider === provider)
-              .map((r) => ({ value: routeValue(r, true), name: r.modelName })),
+            options: inputs.routes.filter((r) => r.provider === provider).map(entry),
           }))
-        : inputs.routes.map((r) => ({ value: routeValue(r, false), name: r.modelName })),
+        : inputs.routes.map(entry),
+      ...recommendationMeta(
+        air?.recommend === true ? recommendedRoute(air.defaultRoute, inputs.routes, composite) : undefined,
+      ),
     })
   }
 
-  const efforts = inputs.reasoning?.efforts ?? []
-  // 同样只有一个候选时不 advertise：选不动的下拉框没有意义。
-  if (efforts.length > 1) {
+  const choices = effortChoices(inputs.reasoning)
+  if (choices !== undefined) {
     // 会话没显式选过就显示适配器的默认档——这与实际发送的是同一个值：
     // `LlmRuntime` 也按 `requested ?? defaultEffort` 物化。同源，但那是运行时的
     // 行为而非本模块能保证的事，所以有用例钉着（TC-REASON-02）。适配器连默认档
     // 都没报时，`requested ?? defaultEffort` 为空、请求不带档位，就显示「由提供方
     // 决定」（TC-REASON-03）。
-    const providerDefault = providerDefaultValue(inputs.reasoning)
-    const current = inputs.controls.reasoningEffort() ?? inputs.reasoning?.defaultEffort ?? providerDefault
-    // 没有默认档时，请求会省略档位。给它单独的选项，避免界面显示一个并未发送的值。
-    if (current !== undefined && (current === providerDefault || efforts.some((effort) => effort.id === current))) {
-      const choices = efforts.map((effort) => effortChoice(effort))
-      if (providerDefault !== undefined) choices.unshift({ value: providerDefault, name: '由提供方决定' })
+    const values = choices.map((choice) => choice.value)
+    const current =
+      inputs.controls.reasoningEffort() ?? inputs.reasoning?.defaultEffort ?? providerDefaultValue(inputs.reasoning)
+    // 会话选过的档位不在新模型的词表里时不 advertise：显示一个不会发送的值更糟。
+    if (current !== undefined && values.includes(current)) {
       options.push({
         type: 'select',
         id: REASONING_OPTION,
@@ -262,6 +356,9 @@ export function configOptions(inputs: ConfigInputs): SessionConfigOption[] {
         category: 'thought_level',
         currentValue: current,
         options: choices,
+        ...recommendationMeta(
+          inputs.air?.recommend === true ? recommendedEffort(inputs.reasoning, values) : undefined,
+        ),
       })
     }
   }

@@ -64,7 +64,7 @@ humans.
 | Mid-turn steering | No | `_session/steering`; a message sent during a turn is taken in at its next step |
 | Session rename | No | `session/set_title`, including sessions that are not open; a renamed session is no longer auto-titled |
 | Editing a sent message | No | `_session/rewind` (AIR `sessionRewind`) rewinds to before that message so it can be resent; the log stays append-only and files are not reverted |
-| In-session model switching | No | Model, reasoning level, and file-permission selectors |
+| In-session model switching | No | Model, reasoning level, and file-permission selectors; AIR clients also get recommended values (`recommendedValue`) and the reasoning levels of each model |
 | Slash commands | No | Command catalog; commands do not enter model context |
 | Skills | No | Loaded by the model on demand; user-invocable skills appear in slash completion |
 | Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients |

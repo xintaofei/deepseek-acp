@@ -58,7 +58,7 @@ import { handlePrompt } from './protocol/session-prompt.js'
 import { handleSteering, parseSteeringRequest, SESSION_STEERING_METHOD } from './protocol/session-steering.js'
 import { handleRewind, parseRewindRequest, SESSION_REWIND_METHOD } from './protocol/session-rewind.js'
 import { handleSetTitle } from './protocol/session-title.js'
-import { echoedAir, negotiateAir } from './protocol/air.js'
+import { echoedAir, isAirClient, negotiateAir } from './protocol/air.js'
 import { SessionTable, settlePrompt } from './session/table.js'
 import { internalError } from './codec/errors.js'
 
@@ -122,6 +122,8 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     sessionFailure: false,
     notices: false,
     loadReplayEnd: false,
+    airClient: false,
+    recommendedValue: false,
     readDelegate(sessionId: SessionId) {
       const conn = connection
       // 能力位在握手时定下（`fsRead`），连接在 `onConnect` 时捕获；两者都没有
@@ -342,6 +344,8 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       bridge.sessionFailure = air.has('sessionFailure')
       bridge.notices = clientSupportsNotices(params)
       bridge.loadReplayEnd = air.has('loadReplayEnd')
+      bridge.airClient = isAirClient(params.clientCapabilities?._meta)
+      bridge.recommendedValue = air.has('recommendedValue')
       fsRead = clientSupportsFsRead(params)
       // 记一行客户端能力位：一切降级行为的排查都从这里开始。走 stderr（AC-G1），
       // 且只在挂了 exporter 的组合里可见——测试装配不挂，因此不吵。
