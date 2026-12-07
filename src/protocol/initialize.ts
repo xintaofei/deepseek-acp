@@ -250,5 +250,9 @@ export function handleInitialize(
     // 可变数组，且这个对象每次握手都要新造一个，免得共享引用被下游改到。
     authMethods:
       options.terminalAuth === true ? [{ ...TERMINAL_AUTH, args: [...TERMINAL_AUTH.args] }] : [],
+    // `_session/steering`（见 `session-steering.ts`）的能力位。放在**顶层** `_meta`
+    // 而不是 `agentCapabilities` 里，是照抄 claude-agent-acp / codex-acp 的既成约定，
+    // 客户端读的就是这个位置。无条件声明：它只依赖上游 `agent.steer`，与组合无关。
+    _meta: { steering: { supported: true } },
   }
 }

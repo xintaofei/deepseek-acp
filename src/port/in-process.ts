@@ -925,6 +925,9 @@ export function createInProcessPort(ctx: Context): HarnessPort {
           submit: (agent: Agent): void => {
             agent.followup(message)
           },
+          steer: (agent: Agent): void => {
+            agent.steer(message)
+          },
         }
       },
       cancel(agent: Agent): void {

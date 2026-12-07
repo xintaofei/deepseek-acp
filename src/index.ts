@@ -54,6 +54,7 @@ import { handleSetConfigOption } from './protocol/session-config.js'
 import { handleSetMode } from './protocol/session-mode.js'
 import { handleNewSession } from './protocol/session-new.js'
 import { handlePrompt } from './protocol/session-prompt.js'
+import { handleSteering, parseSteeringRequest, SESSION_STEERING_METHOD } from './protocol/session-steering.js'
 import { SessionTable, settlePrompt } from './session/table.js'
 import { internalError } from './codec/errors.js'
 
@@ -334,6 +335,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     .onRequest('session/set_config_option', ({ params }) => handleSetConfigOption(bridge, params))
     .onRequest('session/set_mode', ({ params }) => handleSetMode(bridge, params))
     .onRequest('session/prompt', ({ params }) => handlePrompt(bridge, params))
+    .onRequest(SESSION_STEERING_METHOD, parseSteeringRequest, ({ params }) => handleSteering(bridge, params))
     .onNotification('session/cancel', ({ params }) => {
       handleCancel(bridge, params)
     })

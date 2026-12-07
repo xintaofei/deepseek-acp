@@ -409,9 +409,20 @@ export interface AgentDriver {
    *
    * 分两步是必须的：in-flight 槽位要在入队前武装（监听器驱动的同步回合可能
    * 在入队调用返回前就跑完），而武装时就需要 messageId 才能建立相关性。
+   *
+   * 同一条消息有两种投递方式，由调用方按场景二选一（只能调一次）：
+   *
+   * - `submit` 走 `followup`：排在当前工作**之后**，起一个新回合。`session/prompt`
+   *   用它。
+   * - `steer` 走上游 `agent.steer`：在跑的回合在**下一个步骤边界**吃进去，空闲时
+   *   起新回合。`_session/steering` 用它——那条消息属于正在跑的那一轮，不另起炉灶。
    * @param parts - 按线序排列的文本与图片，见 {@link PromptPart}
    */
-  prepare(parts: readonly PromptPart[]): { readonly messageId: string; readonly submit: (agent: Agent) => void }
+  prepare(parts: readonly PromptPart[]): {
+    readonly messageId: string
+    readonly submit: (agent: Agent) => void
+    readonly steer: (agent: Agent) => void
+  }
   cancel(agent: Agent): void
   /**
    * 整体静默（**非单个回合结束**）并确认已挂载的持久化落定 —— prompt 的正确结算点。

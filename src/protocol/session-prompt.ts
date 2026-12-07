@@ -34,12 +34,14 @@ import type { InflightPrompt, SessionRecord } from '../session/table.js'
  * @param bridge - 运行时
  * @param record - 会话记录
  * @param line - 用户输入的整行
+ * @param onArmed - 确认是命令、槽位仍由它占着时调用一次，见 {@link handlePrompt}
  * @returns 命令已处理时返回应答；**不是命令时返回 undefined**
  */
 async function runCommand(
   bridge: Bridge,
   record: SessionRecord,
   line: string,
+  onArmed: (() => void) | undefined,
 ): Promise<PromptResponse | undefined> {
   const commands = bridge.port.commands
   if (commands === undefined) return undefined
@@ -78,6 +80,7 @@ async function runCommand(
     record.inflight = undefined
     return undefined
   }
+  onArmed?.()
 
   void bridge.port.driver.whenIdle(record.handle.agent).then(() => {
     // 槽位可能已被取消或错误路径提前结算。
@@ -117,7 +120,7 @@ async function runCommand(
  * @param pending - 待准入的图片，按线序
  * @returns 与入参同序的附件引用；没有图片时空数组
  */
-async function admitImages(
+export async function admitImages(
   bridge: Bridge,
   record: SessionRecord,
   pending: readonly EncodedImage[],
@@ -152,11 +155,42 @@ async function admitImages(
 }
 
 /**
+ * 校验一组 prompt 内容块，拆出文本与待准入的图片。
+ *
+ * `session/prompt` 与 `_session/steering` 收的是同一种内容，拒绝规则也必须是
+ * 同一套——各写一遍迟早会出现「prompt 拒的东西 steer 能塞进去」。
+ * @param prompt - 客户端送来的内容块
+ * @returns 拼好的文本与按线序的图片
+ * @throws 有不支持的内容或内容为空时抛 `-32602`
+ */
+export function readPromptContent(prompt: PromptRequest['prompt']): {
+  readonly text: string
+  readonly pendingImages: readonly EncodedImage[]
+} {
+  // AC-G2：不支持的内容显式拒绝，不静默丢弃。
+  if (promptHasUnsupportedContent(prompt)) {
+    throw invalidParams('only text, image, resource_link and embedded resource prompt content is supported')
+  }
+  const pendingImages = promptImages(prompt)
+  const text = acpPromptToText(prompt)
+  // 有图片时文本可以是空的——「这张图里是什么」用户完全可能只贴一张图。
+  if (pendingImages.length === 0 && text.trim().length === 0) throw invalidParams('empty prompt')
+  return { text, pendingImages }
+}
+
+/**
  * @param bridge - 运行时
  * @param params - ACP 请求
+ * @param onArmed - 这一轮**占住在途槽位**之后调用一次（命令路径则是确认为命令
+ *   之后）。`_session/steering` 在空闲会话上起新回合时靠它决定何时应答：此后再来
+ *   的 steer 能看到这一轮并注入，而在此之前失败的话错误还能原样交给 steer 请求。
  * @returns 该轮的 stop reason
  */
-export async function handlePrompt(bridge: Bridge, params: PromptRequest): Promise<PromptResponse> {
+export async function handlePrompt(
+  bridge: Bridge,
+  params: PromptRequest,
+  onArmed?: () => void,
+): Promise<PromptResponse> {
   bridge.assertOpen()
 
   const record = bridge.table.get(SessionId(params.sessionId))
@@ -166,14 +200,7 @@ export async function handlePrompt(bridge: Bridge, params: PromptRequest): Promi
   if (record.inflight !== undefined) {
     throw invalidParams('a prompt is already in flight for this session')
   }
-  // AC-G2：不支持的内容显式拒绝，不静默丢弃。
-  if (promptHasUnsupportedContent(params.prompt)) {
-    throw invalidParams('only text, image, resource_link and embedded resource prompt content is supported')
-  }
-  const pendingImages = promptImages(params.prompt)
-  const text = acpPromptToText(params.prompt)
-  // 有图片时文本可以是空的——「这张图里是什么」用户完全可能只贴一张图。
-  if (pendingImages.length === 0 && text.trim().length === 0) throw invalidParams('empty prompt')
+  const { text, pendingImages } = readPromptContent(params.prompt)
 
   // 不驱动已退休的 agent：agent-loop 单独重载会释放其 agent，而本表的记录
   // 仍在；已释放的机器会静默接受入队，prompt 将永不结算。
@@ -187,7 +214,7 @@ export async function handlePrompt(bridge: Bridge, params: PromptRequest): Promi
   // **带图片的输入不走命令面**：命令的入参是那一行文本，图片在那里没有落点，
   // 而把它默默丢掉正是 AC-G2 要禁止的事。
   if (pendingImages.length === 0) {
-    const asCommand = await runCommand(bridge, record, text)
+    const asCommand = await runCommand(bridge, record, text, onArmed)
     if (asCommand !== undefined) return asCommand
   }
 
@@ -217,6 +244,7 @@ export async function handlePrompt(bridge: Bridge, params: PromptRequest): Promi
       const detail = error instanceof Error ? error.message : String(error)
       throw internalError(`prompt was not queued: ${detail}`)
     }
+    onArmed?.()
 
     void bridge.port.driver.whenIdle(record.handle.agent).then(() => {
       // 槽位可能已被取消或错误路径提前结算。

@@ -61,6 +61,7 @@ humans.
 | Task plans | No | `plan` updates and plan mode |
 | Session restore / list | No; sessions disappear when closed | `load` / `list` / `resume` / `close`, with titles |
 | Session forks | No | `session/fork`, with separate parent and child logs; forks at a chosen message when the client names one |
+| Mid-turn steering | No | `_session/steering`; a message sent during a turn is taken in at its next step |
 | In-session model switching | No | Model, reasoning level, and file-permission selectors |
 | Slash commands | No | Command catalog; commands do not enter model context |
 | Skills | No | Loaded by the model on demand; user-invocable skills appear in slash completion |
