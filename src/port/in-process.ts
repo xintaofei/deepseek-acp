@@ -51,8 +51,15 @@ import { mountSessionFs, type ClientTextReader } from '../composition/session-fs
 import { WORKSPACE_ORDER, WORKSPACE_SECTION, localDate, renderWorkspace } from '../composition/workspace.js'
 import { mountMcpServers } from '../mcp/mount.js'
 import type { McpMountSpec } from '../mcp/spec.js'
-import { forkPointBoundary, type ForkPoint } from '../session/fork-point.js'
-import { planTombstone, resolveRewindTarget, rewoundRanges } from '../session/rewind.js'
+import { ForkPointUnresolved, forkPointBoundary, type ForkPoint } from '../session/fork-point.js'
+import { turnCursors } from '../session/cursors.js'
+import {
+  REWIND_CURSOR_PREFIX,
+  planTombstone,
+  resolveRewindTarget,
+  rewoundRanges,
+  visibleEvents,
+} from '../session/rewind.js'
 import type {
   AgentHandle,
   CommandPlane,
@@ -206,33 +213,27 @@ function forkSeed(
   events: readonly SessionEvent[],
   point: ForkPoint | undefined,
   pendingCut: number | undefined,
+  cursor?: string,
 ): readonly SessionEvent[] {
   // 指名了分叉点就按它截。这条路径**不**再走下面的尾部退让：那是给「日志停在
   // 半截回合上」兜底的，而分叉点自己已经落在某个 `turn/end` 上。
   if (point !== undefined) return events.slice(0, forkPointBoundary(events, point, pendingCut) + 1)
+  // 指名了游标：截到游标那一轮之前。认游标只看客户端看得见的回合；截法与下面的
+  // 「已应答的回退」是同一件事——都是「这一轮及以后不要」。
+  if (cursor !== undefined) {
+    const found = turnCursors(visibleEvents(events, pendingCut), []).get(cursor)
+    if (found === undefined) {
+      throw new ForkPointUnresolved(
+        `cursor ${REWIND_CURSOR_PREFIX}${cursor} is not a cursor of the parent session; use a cursorId from its cursor_update`,
+      )
+    }
+    return events.slice(0, lastVisibleTurnEndBefore(events, found.cutSeq) + 1)
+  }
   // 父会话有一个已应答、还没落盘的回退：客户端眼里截断点之后的回合已经没了，
   // 子会话不该把它们继承回来。
   //
-  // 截到**上一个可见回合的 `turn/end`** 为止，有两处都不能少：
-  //
-  //  - 不截在截断点（那一轮的 `turn/start`）之前：两者之间躺着把被改那条消息放进
-  //    收件箱的 `agent/inbox/spliced`。子会话从种子里折出收件箱时会看到一条「进了、
-  //    还没被认领」的消息，一开第一轮就把它当作待办跑掉——被撤回的那句话在子会话
-  //    里又说了一遍。
-  //  - 要跳过**更早的回退已经遮住**的回合：那些回合的截断标记写在它们之后的第一轮
-  //    里，而那一轮可能正是这次被撤回的。停在被遮住的回合末尾，种子就带着那段历史
-  //    却丢了遮住它的标记，子会话的模型会重新看见它。
-  if (pendingCut !== undefined) {
-    const hidden = rewoundRanges(events)
-    let lastEnd = -1
-    for (let index = Math.min(pendingCut, events.length) - 1; index >= 0; index -= 1) {
-      if (events[index]?.type !== 'turn/end') continue
-      if (hidden.some((range) => index >= range.from && index < range.to)) continue
-      lastEnd = index
-      break
-    }
-    events = events.slice(0, lastEnd + 1)
-  }
+  // 截法见 `lastVisibleTurnEndBefore`。
+  if (pendingCut !== undefined) events = events.slice(0, lastVisibleTurnEndBefore(events, pendingCut) + 1)
   // 从后往前找第一个回合边界。找到 `turn/end` 说明最后一个回合是关上的，整段
   // 都能用；找到 `turn/start` 说明它之后的事件属于一个没结束的回合。
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -241,6 +242,28 @@ function forkSeed(
     if (type === 'turn/start') return events.slice(0, index)
   }
   return events
+}
+
+/**
+ * `cut` 之前最后一个可见回合的 `turn/end` 的下标；没有时 -1。
+ *
+ * 种子截在这里而不是 `cut` 本身，有两处都不能少：
+ *
+ *  - 不截在 `cut`（那一轮的 `turn/start`）之前：两者之间躺着把那条消息放进收件箱的
+ *    `agent/inbox/spliced`。子会话从种子里折出收件箱时会看到一条「进了、还没被认领」
+ *    的消息，一开第一轮就把它当作待办跑掉——不要的那句话在子会话里又说了一遍。
+ *  - 要跳过**更早的回退已经遮住**的回合：那些回合的截断标记写在它们之后的第一轮里，
+ *    而那一轮可能正是这次不要的。停在被遮住的回合末尾，种子就带着那段历史却丢了遮住
+ *    它的标记，子会话的模型会重新看见它。
+ */
+function lastVisibleTurnEndBefore(events: readonly SessionEvent[], cut: number): number {
+  const hidden = rewoundRanges(events)
+  for (let index = Math.min(cut, events.length) - 1; index >= 0; index -= 1) {
+    if (events[index]?.type !== 'turn/end') continue
+    if (hidden.some((range) => index >= range.from && index < range.to)) continue
+    return index
+  }
+  return -1
 }
 
 /**
@@ -503,7 +526,13 @@ export function createInProcessPort(ctx: Context): HarnessPort {
   // **只在内存里**：进程在 rewind 与下一个 prompt 之间退出，这次回退就丢了，重新
   // 打开会话看到的是回退前的历史。客户端的做法是 rewind 之后立刻发 prompt，窗口
   // 只有一个往返；为它另写一份侧文件，换来的是一份要与日志保持一致的第二真相。
-  const pendingRewinds = new WeakMap<Agent, { readonly cutSeq: number; readonly targetSeq: number }>()
+  //
+  // `endSeq` 是回退那一刻日志的长度：截断点到它之间是被退掉的；之后的（下一轮）
+  // 不是——标记写下之前，游标就靠它分清两者。
+  const pendingRewinds = new WeakMap<
+    Agent,
+    { readonly cutSeq: number; readonly targetSeq: number; readonly endSeq: number }
+  >()
 
   /**
    * 在这一步里写下截断标记。
@@ -956,7 +985,7 @@ export function createInProcessPort(ctx: Context): HarnessPort {
           cwd: handle.agent.session.header.cwd,
         }
       },
-      async fork({ parentSessionId, sessionId, provider, model, mcpServers, readDelegate, forkPoint }) {
+      async fork({ parentSessionId, sessionId, provider, model, mcpServers, readDelegate, forkPoint, cursor }) {
         // 父会话的历史有两个来路，取**活的**那份优先：持久化是按窗口批量写的
         // （`writeBatchMaxDelayMs`），刚说完的那句话可能还在缓冲里没落盘。从盘上
         // 读会静默丢掉最后几条——fork 出来的会话少了刚刚那轮对话，而且看不出来。
@@ -972,7 +1001,7 @@ export function createInProcessPort(ctx: Context): HarnessPort {
         // 让它自己再读一遍盘，读到的还会是少了最后几条的那份。
         const liveAgent = agents.get(parentSessionId)
         const pendingCut = liveAgent === undefined ? undefined : pendingRewinds.get(liveAgent)?.cutSeq
-        const seed = forkSeed(liveParent?.snapshotEvents() ?? stored?.events ?? [], forkPoint, pendingCut)
+        const seed = forkSeed(liveParent?.snapshotEvents() ?? stored?.events ?? [], forkPoint, pendingCut, cursor)
 
         // **`agents.create` 而不是 `ctx.sessions.fork`。** 后者看起来更贴切，但它
         // 造的是一个**没有 agent 的裸会话**（内部也就是 `sessions.create(childId,
@@ -1051,8 +1080,22 @@ export function createInProcessPort(ctx: Context): HarnessPort {
         if (target.kind === 'beforeCompaction') return 'beforeCompaction'
         // 覆盖而不是叠加：新的截断点一定在旧的之前（旧截断点之后的消息上面已经
         // 认不出来了），一个更早的截断包含了更晚的那个。
-        pendingRewinds.set(agent, { cutSeq: target.cutSeq, targetSeq: target.targetSeq })
+        pendingRewinds.set(agent, {
+          cutSeq: target.cutSeq,
+          targetSeq: target.targetSeq,
+          endSeq: agent.session.snapshotEvents().length,
+        })
         return 'rewound'
+      },
+      cursors(agent: Agent) {
+        const events = agent.session.snapshotEvents()
+        const pending = pendingRewinds.get(agent)
+        // 回退已应答、标记还没写：截断点到回退那一刻之间的不算，之后的新一轮算。
+        const visible =
+          pending === undefined
+            ? visibleEvents(events)
+            : visibleEvents(events).filter((event) => event.seq < pending.cutSeq || event.seq >= pending.endSeq)
+        return turnCursors(visible, agent.session.surface.nodes)
       },
       isLive(agent: Agent): boolean {
         // 身份比对而非仅比 id：agent-loop 单独重载会释放其 agent，

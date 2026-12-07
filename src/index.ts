@@ -35,6 +35,7 @@ import { handleForkSession } from './protocol/session-fork.js'
 import { handleResumeSession } from './protocol/session-resume.js'
 import {
   clientSupportsCompaction,
+  clientSupportsCursors,
   clientSupportsNotices,
   clientSupportsElicitation,
   clientSupportsFsRead,
@@ -58,6 +59,7 @@ import { handlePrompt } from './protocol/session-prompt.js'
 import { handleSteering, parseSteeringRequest, SESSION_STEERING_METHOD } from './protocol/session-steering.js'
 import { handleRewind, parseRewindRequest, SESSION_REWIND_METHOD } from './protocol/session-rewind.js'
 import { handleSetTitle } from './protocol/session-title.js'
+import { liveCursorUpdate } from './protocol/session-cursors.js'
 import { echoedAir, isAirClient, negotiateAir } from './protocol/air.js'
 import { SessionTable, settlePrompt } from './session/table.js'
 import { internalError } from './codec/errors.js'
@@ -124,6 +126,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     loadReplayEnd: false,
     airClient: false,
     recommendedValue: false,
+    cursors: false,
     readDelegate(sessionId: SessionId) {
       const conn = connection
       // 能力位在握手时定下（`fsRead`），连接在 `onConnect` 时捕获；两者都没有
@@ -140,6 +143,8 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     notify(sessionId: SessionId, update) {
       const conn = connection
       if (conn === undefined) return
+      // 游标锚在客户端手上的实体上，所以发出去的每一条都要记账（重放那条路也是）。
+      if (bridge.cursors) table.get(sessionId)?.cursors.observe(update)
       // 通知失败必须被隔离：消失的客户端不得破坏进行中的 agent 回合。
       void conn.notify('session/update', { sessionId, update }).catch((error: unknown) => {
         logger?.warn?.(`deepseek-acp: session/update failed: ${String(error)}`)
@@ -148,6 +153,10 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     async notifyAwaited(sessionId: SessionId, updates) {
       const conn = connection
       if (conn === undefined) throw internalError('no ACP connection to replay into')
+      if (bridge.cursors) {
+        const cursors = table.get(sessionId)?.cursors
+        for (const update of updates) cursors?.observe(update)
+      }
       // 按序发起、一并等待：发起顺序即写出顺序，所以这样既保序又有背压。
       // 与 `notify` 不同，这里的失败**要**冒泡——见 Bridge.notifyAwaited。
       await Promise.all(updates.map((update) => conn.notify('session/update', { sessionId, update })))
@@ -187,6 +196,10 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       ...(bridge.sessionFailure ? { failures: record.failures } : {}),
     })) {
       bridge.notify(record.acpSessionId, update)
+    }
+    if (bridge.cursors) {
+      const cursor = liveCursorUpdate(bridge, record, event)
+      if (cursor !== undefined) bridge.notify(record.acpSessionId, cursor)
     }
 
     const inflight = record.inflight
@@ -347,6 +360,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       bridge.loadReplayEnd = air.has('loadReplayEnd')
       bridge.airClient = isAirClient(params.clientCapabilities?._meta)
       bridge.recommendedValue = air.has('recommendedValue')
+      bridge.cursors = clientSupportsCursors(params)
       fsRead = clientSupportsFsRead(params)
       // 记一行客户端能力位：一切降级行为的排查都从这里开始。走 stderr（AC-G1），
       // 且只在挂了 exporter 的组合里可见——测试装配不挂，因此不吵。

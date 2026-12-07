@@ -135,6 +135,11 @@ export interface TestHarness {
   setFsReadResponder: (responder: FsReadResponder) => void
   /** 订阅**原始** update 负载（`updates` 只保留摘要字段） */
   onUpdate: (sink: (update: unknown) => void) => void
+  /**
+   * agent 发出的 `session/update` 参数，**未经客户端 SDK 解析**：schema 不认识的键还在。
+   * 只有主连接的。
+   */
+  wire: { sessionId: string; update: Record<string, unknown> }[]
   /** 改写客户端如何应答授权请求 */
   setPermissionResponder: (responder: PermissionResponder) => void
   /** 卸载 bridge 插件——即「仅 ACP 的 HMR 释放」路径 */
@@ -240,12 +245,26 @@ function defaultFormAnswer(request: CreateElicitationRequest): Record<string, st
 }
 
 /** 一对互联的 web 流，模拟 stdio 两端。 */
-function pipePair(): { a: Stream; b: Stream } {
+function pipePair(tap?: (message: unknown) => void): { a: Stream; b: Stream } {
   let ctrlA!: ReadableStreamDefaultController<Uint8Array>
   let ctrlB!: ReadableStreamDefaultController<Uint8Array>
   const aToB = new ReadableStream<Uint8Array>({ start: (c) => { ctrlA = c } })
   const bToA = new ReadableStream<Uint8Array>({ start: (c) => { ctrlB = c } })
-  const aOut = new WritableStream<Uint8Array>({ write: (chunk) => { ctrlA.enqueue(chunk) } })
+  // `a` 写出的原始字节按行解出来交给 `tap`：客户端 SDK 收到后会按 schema 解析，schema
+  // 不认识的键（比如 AIR 加在标准对象上的字段）在那里就被丢了，要看线上真发了什么只能在这。
+  const decoder = new TextDecoder()
+  let pending = ''
+  const aOut = new WritableStream<Uint8Array>({
+    write: (chunk) => {
+      if (tap !== undefined) {
+        pending += decoder.decode(chunk, { stream: true })
+        const lines = pending.split('\n')
+        pending = lines.pop() ?? ''
+        for (const line of lines) if (line.trim() !== '') tap(JSON.parse(line))
+      }
+      ctrlA.enqueue(chunk)
+    },
+  })
   const bOut = new WritableStream<Uint8Array>({ write: (chunk) => { ctrlB.enqueue(chunk) } })
   return { a: ndJsonStream(aOut, bToA), b: ndJsonStream(bOut, aToB) }
 }
@@ -503,7 +522,12 @@ export async function createHarness(
   const llmAlt = options.altProvider === true ? new FakeLlmAdapter() : undefined
   if (llmAlt !== undefined) ctx.llm.registerAdapter([FAKE_PROVIDER_ALT], llmAlt)
 
-  const { a: agentSide, b: clientSide } = pipePair()
+  // agent 发给客户端的原始 `session/update` 参数（见 `pipePair` 的 tap）。
+  const wire: { sessionId: string; update: Record<string, unknown> }[] = []
+  const { a: agentSide, b: clientSide } = pipePair((message) => {
+    const m = message as { method?: string; params?: { sessionId: string; update: Record<string, unknown> } }
+    if (m.method === 'session/update' && m.params !== undefined) wire.push(m.params)
+  })
   // `stream` 属于 ApplyOptions（测试传输覆盖），不在 Config schema 里。
   await ctx.plugin(bridge, {
     provider: FAKE_PROVIDER,
@@ -637,6 +661,7 @@ export async function createHarness(
     onUpdate: (sink: (update: unknown) => void) => {
       rawSinks.push(sink)
     },
+    wire,
     setFsReadResponder: (next: FsReadResponder) => {
       fsReadResponder = next
     },

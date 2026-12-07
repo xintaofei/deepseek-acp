@@ -13,6 +13,7 @@ import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ClientTextReader } from '../composition/session-fs.js'
 import type { McpMountSpec } from '../mcp/spec.js'
 import type { ToolLookup } from '../presentation/presenter.js'
+import type { TurnCursor } from '../session/cursors.js'
 import type { ForkPoint } from '../session/fork-point.js'
 
 /**
@@ -127,6 +128,11 @@ export interface SessionLifecycle {
     mcpServers?: readonly McpMountSpec[]
     readDelegate?: ClientTextReader
     forkPoint?: ForkPoint
+    /**
+     * 客户端指名的游标（`session/fork` 的 `cursorId`），这里是它那条用户消息的 id：
+     * 种子截到那一轮之前。与 `forkPoint` 互斥，由协议层保证。
+     */
+    cursor?: string
   }): Promise<AgentHandle & { readonly cwd: string | undefined }>
   /**
    * 把会话退回到某条用户消息之前（`_session/rewind`）。
@@ -142,6 +148,13 @@ export interface SessionLifecycle {
    * @throws 回退点认不出或不可用时抛 `RewindPointUnresolved`
    */
   rewind(agent: Agent, messageId: string): 'rewound' | 'beforeCompaction'
+  /**
+   * 这条会话此刻的全部游标（见 `src/session/cursors.ts`）：被回退掉的回合不算，
+   * 已应答还没落盘的回退也算进去。
+   * @param agent - 该会话的 agent
+   * @returns 用户消息 id → 游标
+   */
+  cursors(agent: Agent): ReadonlyMap<string, TurnCursor>
   /**
    * 按会话 id 串行执行。
    *

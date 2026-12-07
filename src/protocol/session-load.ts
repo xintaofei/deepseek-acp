@@ -14,6 +14,7 @@ import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError, methodNotFound } from '../codec/errors.js'
 import { modeStateFor } from '../config/modes.js'
 import { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import { CursorTracker } from '../mapping/cursors.js'
 import { FailureTracker } from '../mapping/session-failure.js'
 import { mapEvent } from '../mapping/updates.js'
 import { ToolPresenter } from '../presentation/presenter.js'
@@ -24,6 +25,7 @@ import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { optionsFor } from './session-config.js'
+import { replayCursorUpdate } from './session-cursors.js'
 import { rethrowMissingSession } from './session-missing.js'
 
 /**
@@ -124,6 +126,7 @@ async function restoreLocked(bridge: Bridge, params: RestoreParams, method: stri
     presenter,
     stream: new AssistantStreamRelay(),
     failures: new FailureTracker(),
+    cursors: new CursorTracker(),
     inflight: undefined,
   }
   bridge.table.add(record)
@@ -142,8 +145,13 @@ async function restoreLocked(bridge: Bridge, params: RestoreParams, method: stri
 export function replayUpdates(
   events: readonly Parameters<typeof mapEvent>[0][],
   context: Parameters<typeof mapEvent>[1],
+  after?: (event: Parameters<typeof mapEvent>[0], mapped: readonly SessionUpdate[]) => SessionUpdate | undefined,
 ): SessionUpdate[] {
-  return events.flatMap((event) => mapEvent(event, context))
+  return events.flatMap((event) => {
+    const mapped = mapEvent(event, context)
+    const extra = after?.(event, mapped)
+    return extra === undefined ? mapped : [...mapped, extra]
+  })
 }
 
 /**
@@ -199,6 +207,9 @@ async function loadLocked(
 
   // 被 `_session/rewind` 退掉的回合不重放：客户端编辑消息时已经把它们从界面上
   // 删了，重新打开会话时再冒出来，就是一段用户撤回过的对话又回来了。
+  // 游标从恢复出来的 agent 上取：它的日志就是上面读到的那份，还带着 surface——
+  // 回退能不能退到某条消息，要看它还在不在 surface 上。
+  const cursors = bridge.cursors ? bridge.port.sessions.cursors(record.handle.agent) : undefined
   const replay = replayUpdates(visibleEvents(events), {
     presenter,
     terminal: { enabled: bridge.terminalOutput, cwd },
@@ -214,7 +225,7 @@ async function loadLocked(
     // ——被压掉的那些消息不在日志的表面上了，而替换它们的摘要没有 `compaction_*`
     // 更新就只是一条普通的用户消息。
     compaction: bridge.compaction,
-  })
+  }, cursors === undefined ? undefined : (event, mapped) => replayCursorUpdate(bridge, cursors, event, mapped))
   // 命令快照跟在历史后面一起发。这里不需要 `session/new` 那套延后：会话 id 是
   // **客户端自己给的**，它早就认识这个会话。
   const commands = await commandsUpdate(bridge, record)

@@ -11,6 +11,7 @@ import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError } from '../codec/errors.js'
 import { modeStateFor } from '../config/modes.js'
 import { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import { CursorTracker } from '../mapping/cursors.js'
 import { FailureTracker } from '../mapping/session-failure.js'
 import { ToolPresenter } from '../presentation/presenter.js'
 import { mountSpecs } from './mcp-params.js'
@@ -80,6 +81,7 @@ export async function handleNewSession(
     presenter,
     stream,
     failures: new FailureTracker(),
+    cursors: new CursorTracker(),
     inflight: undefined,
   }
   bridge.table.add(record)

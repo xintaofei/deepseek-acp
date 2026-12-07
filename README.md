@@ -60,7 +60,7 @@ humans.
 | Terminal output | No | Terminal cards using the Zed `_meta` convention |
 | Task plans | No | `plan` updates and plan mode |
 | Session restore / list | No; sessions disappear when closed | `load` / `list` / `resume` / `close`, with titles |
-| Session forks | No | `session/fork`, with separate parent and child logs; forks at a chosen message when the client names one |
+| Session forks | No | `session/fork`, with separate parent and child logs; forks at a chosen message when the client names one, or at a session cursor (a `cursorId` announced by `cursor_update`) |
 | Mid-turn steering | No | `_session/steering`; a message sent during a turn is taken in at its next step |
 | Session rename | No | `session/set_title`, including sessions that are not open; a renamed session is no longer auto-titled |
 | Editing a sent message | No | `_session/rewind` (AIR `sessionRewind`) rewinds to before that message so it can be resent; the log stays append-only and files are not reverted |

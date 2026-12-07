@@ -108,7 +108,10 @@ export function handleRewind(bridge: Bridge, request: RewindRequest): RewindResp
   try {
     const messageId = rewindCursorMessageId(request.cursorId)
     const outcome = bridge.port.sessions.rewind(record.handle.agent, messageId)
-    return outcome === 'rewound' ? { rewound: true } : { rewound: false, reason: 'beforeCompaction' }
+    if (outcome !== 'rewound') return { rewound: false, reason: 'beforeCompaction' }
+    // 客户端丢掉了游标往后的实体：下一个 prompt 的游标锚在游标之前那个实体上。
+    record.cursors.rewound(request.cursorId)
+    return { rewound: true }
   } catch (error: unknown) {
     if (error instanceof RewindPointUnresolved) throw invalidParams(error.message)
     throw error

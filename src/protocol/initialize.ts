@@ -100,6 +100,16 @@ export function clientSupportsNotices(params: InitializeRequest): boolean {
   return typeof notices === 'object' && notices !== null
 }
 
+/**
+ * 客户端是否认得 `cursor_update`（`session.cursors`，ACP unstable 的 session cursors RFD）。
+ * 规范只许对声明了它的客户端发：SDK 的 `SessionUpdate` 联合是封闭的。
+ * @param params - initialize 请求
+ */
+export function clientSupportsCursors(params: InitializeRequest): boolean {
+  const cursors = params.clientCapabilities?.session?.cursors
+  return typeof cursors === 'object' && cursors !== null && !Array.isArray(cursors)
+}
+
 export function clientSupportsCompaction(params: InitializeRequest): boolean {
   const compaction = params.clientCapabilities?.session?.compaction
   return compaction !== undefined && compaction !== null

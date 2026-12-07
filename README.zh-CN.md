@@ -53,7 +53,7 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 | 终端输出 | ✗ | ✅ 终端卡片（Zed `_meta` 约定） |
 | 待办计划 | ✗ | ✅ `plan` + 计划模式 |
 | 会话恢复 / 列表 | ✗ 关掉即消失 | ✅ `load` / `list` / `resume` / `close`，带标题 |
-| 会话分叉 | ✗ | ✅ `session/fork`，父子各写各的日志；客户端指名时从那条消息分叉 |
+| 会话分叉 | ✗ | ✅ `session/fork`，父子各写各的日志；客户端指名时从那条消息分叉，也接受会话游标（`cursor_update` 宣告的 `cursorId`） |
 | 回合中引导 | ✗ | ✅ `_session/steering`，回合进行中补一句，在下一步被吃进去 |
 | 会话改名 | ✗ | ✅ `session/set_title`，没开着的会话也能改；改过之后不再自动生成标题 |
 | 编辑已发消息 | ✗ | ✅ `_session/rewind`（AIR `sessionRewind`），退回到那条消息之前再重发；日志只追加，文件不回退 |

@@ -10,9 +10,11 @@
  * 客户端给的、日志已经存在」之上，而 fork 的子会话 id 是本端现铸的、日志还不
  * 存在。共用只会让两条语义相反的路径互相牵制。
  *
- * 默认继承到父会话的**最后一个完整回合**。客户端要从中间某条回答分叉时，把分叉
- * 点放在请求的 `_meta.jetbrains.air.fork` 里——形状与解析规则见
- * `src/session/fork-point.ts`。
+ * 默认继承到父会话的**最后一个完整回合**。客户端要从中间分叉有两种说法：
+ * - `cursorId`（ACP 的 session cursors RFD）：截到那个游标所在的回合之前，游标见
+ *   `src/session/cursors.ts`；
+ * - `_meta.jetbrains.air.fork`：截到某条回答所在回合的末尾，见 `src/session/fork-point.ts`。
+ * 两个一起给是 `-32602`。
  * @module
  */
 
@@ -24,14 +26,32 @@ import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError, resourceNotFound } from '../codec/errors.js'
 import { modeStateFor } from '../config/modes.js'
 import { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import { CursorTracker } from '../mapping/cursors.js'
 import { FailureTracker } from '../mapping/session-failure.js'
 import { ToolPresenter } from '../presentation/presenter.js'
 import { ForkPointUnresolved, readForkPoint } from '../session/fork-point.js'
+import { REWIND_CURSOR_PREFIX } from '../session/rewind.js'
 import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { optionsFor } from './session-config.js'
 import { rethrowMissingSession } from './session-missing.js'
+
+/**
+ * `cursorId` → 它那条用户消息的 id。
+ *
+ * 缺席或 `null` 是整条 fork；在就必须是本 agent 宣告过的形状，认不出不退回整条 fork
+ * ——规范要求拒绝，客户端指名了一个点，给它另一个点却报成功是最坏的那种失败。
+ */
+function readCursor(cursorId: unknown): string | undefined {
+  if (cursorId === undefined || cursorId === null) return undefined
+  if (typeof cursorId !== 'string' || !cursorId.startsWith(REWIND_CURSOR_PREFIX)) {
+    throw invalidParams(`"${String(cursorId)}" is not a session cursor; use a cursorId from a cursor_update of the session`)
+  }
+  const messageId = cursorId.slice(REWIND_CURSOR_PREFIX.length)
+  if (messageId.length === 0) throw invalidParams(`cursor ${cursorId} names no message`)
+  return messageId
+}
 
 /**
  * @param bridge - 运行时
@@ -52,6 +72,10 @@ export async function handleForkSession(
   // 在建任何东西之前读：这一步只会因为「块的字段坏了」失败，那时应该原地抛，
   // 而不是先造出半个子会话再回滚。缺席就是 undefined，走原来的尾部 fork。
   const forkPoint = readForkPoint(params._meta)
+  const cursor = readCursor(params.cursorId)
+  if (cursor !== undefined && forkPoint !== undefined) {
+    throw invalidParams('cursorId and _meta.jetbrains.air.fork both name a fork point; send one of them')
+  }
 
   const parentSessionId = params.sessionId as SessionId
   const parent = bridge.table.get(parentSessionId)
@@ -85,6 +109,7 @@ export async function handleForkSession(
       ...(bridge.config.model !== undefined ? { model: bridge.config.model } : {}),
       mcpServers: mountSpecs(params.mcpServers ?? [], seq),
       ...(forkPoint === undefined ? {} : { forkPoint }),
+      ...(cursor === undefined ? {} : { cursor }),
       // 读改道绑的是**子**会话 id：编辑器发来的 `fs/read_text_file` 带的是它正在
       // 交互的那条会话，而那条从现在起是子会话。
       ...(() => {
@@ -122,7 +147,7 @@ export async function handleForkSession(
   const cwd = handle.cwd ?? params.cwd
   const presenter = new ToolPresenter(bridge.port.tools, bridge.warn, handle.agent)
   const stream = new AssistantStreamRelay()
-  const record = { acpSessionId: sessionId, seq, handle, cwd, presenter, stream, failures: new FailureTracker(), inflight: undefined }
+  const record = { acpSessionId: sessionId, seq, handle, cwd, presenter, stream, failures: new FailureTracker(), cursors: new CursorTracker(), inflight: undefined }
   bridge.table.add(record)
 
   // 与 `session/new` 一样延后到应答之后：子会话 id 是这次应答**首次**告知客户端

@@ -12,6 +12,7 @@ import type { StopReason } from '@agentclientprotocol/sdk/unstable'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import type { CursorTracker } from '../mapping/cursors.js'
 import type { UsageTally } from '../mapping/quota.js'
 import type { FailureTracker, SessionFailureRecord } from '../mapping/session-failure.js'
 import type { AgentHandle } from '../port/types.js'
@@ -63,6 +64,8 @@ export interface SessionRecord {
   readonly stream: AssistantStreamRelay
   /** 这个会话的 `sessionFailure` 事故簿；实时映射、结算与重放共用（见 mapping/session-failure.ts） */
   readonly failures: FailureTracker
+  /** 客户端手上最后一个实体与宣告过的游标（见 mapping/cursors.ts）；每次重放都是新的一份 */
+  readonly cursors: CursorTracker
   inflight: InflightPrompt | undefined
 }
 
