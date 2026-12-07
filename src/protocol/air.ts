@@ -14,11 +14,22 @@
 /** AIR 扩展块的版本号；本 agent 只说这一版。 */
 export const AIR_VERSION = 1
 
-/** 本 agent 实现了的 AIR 扩展。 */
+/** 本 agent 实现、并在应答里回声的 AIR 扩展。 */
 export const AIR_CAPABILITIES = ['sessionRewind', 'sessionFailure'] as const
 
-/** 本 agent 实现了的某个 AIR 扩展名。 */
-export type AirCapability = (typeof AIR_CAPABILITIES)[number]
+/**
+ * 本 agent 认得、但**不回声**的 AIR 扩展：约定里它们只由客户端声明，agent 照做即可
+ * （claude-agent-acp 对 `loadReplayEnd` 就是这样）。
+ */
+export const AIR_CLIENT_ONLY = ['loadReplayEnd'] as const
+
+/** 本 agent 认得的某个 AIR 扩展名。 */
+export type AirCapability = (typeof AIR_CAPABILITIES)[number] | (typeof AIR_CLIENT_ONLY)[number]
+
+/** 握手应答里该回声哪些：只取本 agent 自己也宣称支持的那部分。 */
+export function echoedAir(negotiated: ReadonlySet<AirCapability>): string[] {
+  return AIR_CAPABILITIES.filter((name) => negotiated.has(name))
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -38,7 +49,7 @@ export function negotiateAir(meta: unknown): ReadonlySet<AirCapability> {
   const version = air?.['version']
   const declared = air?.['capabilities']
   if (typeof version !== 'number' || version < 1 || !Array.isArray(declared)) return new Set()
-  return new Set(AIR_CAPABILITIES.filter((name) => declared.includes(name)))
+  return new Set([...AIR_CAPABILITIES, ...AIR_CLIENT_ONLY].filter((name) => declared.includes(name)))
 }
 
 /**

@@ -53,6 +53,8 @@ export interface Bridge {
   sessionFailure: boolean
   /** 客户端是否声明了 `session.notices`：实时的重试提示改发 `notice` */
   notices: boolean
+  /** 客户端是否声明了 AIR 的 `loadReplayEnd`：`session/load` 重放完发一个结束标记 */
+  loadReplayEnd: boolean
   /**
    * 取这个会话的文本读委托（US-25）；客户端没声明 `fs.readTextFile` 时返回
    * `undefined`，会话就全程走磁盘。
@@ -81,6 +83,14 @@ export interface Bridge {
    * 表现为「命令目录时有时无」。
    */
   readonly notifyAfterResponse: (sessionId: SessionId, update: SessionUpdate) => void
+  /**
+   * 按会话 id 串行：恢复一条会话（`session/load` / `resume`、改名时的临时恢复）会取得
+   * 它日志的写所有权，同一个 id 的两次恢复同时跑，必有一方失败。锁表在端口里、按共享的
+   * agent 注册表共用，同一进程里的每条连接排的是同一个队（见 SessionLifecycle.withLock）。
+   * @param sessionId - 会话 id
+   * @param task - 持锁期间要做的事
+   */
+  readonly withSessionLock: <T>(sessionId: SessionId, task: () => Promise<T>) => Promise<T>
   /** 已进入 teardown 时抛错（不变量 I3） */
   readonly assertOpen: () => void
   readonly warn: (message: string) => void

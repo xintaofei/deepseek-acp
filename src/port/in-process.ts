@@ -26,7 +26,7 @@ import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 // 这个不是纯类型导入：`foldSessionTitle` 是个不依赖服务的纯函数，日志里没有
 // 标题事件时它返回 undefined，因此组合没挂标题服务时照样安全。
-import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
+import { SessionTitleInvalidError, foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 // 同样是侧效应类型导入：命令面与 plan mode 都是**可选**组合件，只经 `ctx.get`
 // 取用；没有这两行，`get` 的返回值退化成 any，下面的窄化就静默失去类型检查。
 import type {} from '@deepseek-ai/dsh-commands'
@@ -67,7 +67,9 @@ import type {
   SessionPresence,
   SessionSummary,
   SkillPlane,
+  TitlePlane,
 } from './types.js'
+import { TitleInvalid } from './types.js'
 
 /** 本插件需要注入的服务名。 */
 export const REQUIRED_SERVICES = ['agents'] as const
@@ -293,6 +295,18 @@ function nest(path: readonly string[], value: unknown): unknown {
  * 基于 Cordis context 构造进程内 port。
  * @param ctx - 已注入 `agents` 的插件 context
  */
+/**
+ * 会话锁表，按**共享的持久化**分：同一进程里的每个 bridge 各建一个端口，但共用一份
+ * 持久化，锁必须跟着共享的那一份走（见 SessionLifecycle.withLock）。
+ *
+ * 键用持久化服务的 `identity`：Cordis 经由不同插件上下文取到的服务可能是不同的代理
+ * 对象，拿对象当键就分成了两张表；`identity` 是上游专门给的「穿过代理也不变」的身份。
+ * 没挂持久化时恢复本来就做不了，锁只是走个过场，退回用注册表对象当键。
+ *
+ * 链尾跑完就从表里摘掉，表的大小只与此刻在排队的会话数有关。
+ */
+const SESSION_LOCKS = new Map<unknown, Map<SessionId, Promise<void>>>()
+
 export function createInProcessPort(ctx: Context): HarnessPort {
   // ACP 处理器在本插件的注入作用域之外执行，故在 apply 期捕获服务，
   // 而不是在回调里惰性读取。
@@ -718,6 +732,34 @@ export function createInProcessPort(ctx: Context): HarnessPort {
           },
         }
 
+  // ── 会话改名（`session/set_title`）──────────────────────────────────
+  //
+  // 组合没挂标题服务时整面缺席，能力位随之不声明。
+  const titleService = ctx.get('sessionTitle')
+  const titles: TitlePlane | undefined =
+    titleService === undefined
+      ? undefined
+      : {
+          async renameLive(sessionId: SessionId, title: string): Promise<string | undefined> {
+            const agent = agents.get(sessionId)
+            if (agent === undefined) return undefined
+            let stored: string
+            try {
+              stored = titleService.rename(agent.session, title).title
+            } catch (error: unknown) {
+              // 只有这一种失败怪得到输入上；会话不活、服务已卸载是我们这边的事。
+              if (error instanceof SessionTitleInvalidError) throw new TitleInvalid(error.message)
+              throw error
+            }
+            // 与 prompt 结算同一道屏障（见 `driver.whenIdle`）：落盘失败要抛出来，不能报成功。
+            if (persistence !== undefined) {
+              if (sessions === undefined) throw new Error('session store unavailable for persistence flush')
+              await sessions.flush(agent.session)
+            }
+            return stored
+          },
+        }
+
   // ── provider 配置面（ACP `providers/*`）─────────────────────────────
   //
   // 组合没挂设置服务、或挂了个只读的，整面缺席：能力位随之不 advertise。写不了
@@ -832,6 +874,7 @@ export function createInProcessPort(ctx: Context): HarnessPort {
     skills,
     providers,
     images,
+    titles,
     modes,
     sandboxModes: ctx.get('sandboxPolicy') === undefined ? [] : SANDBOX_MODES,
     listProviders() {
@@ -974,6 +1017,28 @@ export function createInProcessPort(ctx: Context): HarnessPort {
       },
       hasLive(sessionId: SessionId): boolean {
         return agents.get(sessionId) !== undefined
+      },
+      withLock<T>(sessionId: SessionId, task: () => Promise<T>): Promise<T> {
+        const key: unknown = persistence?.identity ?? agents
+        let locks = SESSION_LOCKS.get(key)
+        if (locks === undefined) {
+          locks = new Map()
+          SESSION_LOCKS.set(key, locks)
+        }
+        const table = locks
+        const previous = table.get(sessionId) ?? Promise.resolve()
+        const run = previous.then(task, task)
+        // 链尾只关心「跑完了」，不关心成败：一次失败不能把后面排队的都连带失败。
+        const tail = run.then(
+          () => {},
+          () => {},
+        )
+        table.set(sessionId, tail)
+        void tail.then(() => {
+          if (table.get(sessionId) === tail) table.delete(sessionId)
+          if (table.size === 0 && SESSION_LOCKS.get(key) === table) SESSION_LOCKS.delete(key)
+        })
+        return run
       },
       rewind(agent: Agent, messageId: string) {
         const pending = pendingRewinds.get(agent)

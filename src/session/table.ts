@@ -12,6 +12,7 @@ import type { StopReason } from '@agentclientprotocol/sdk/unstable'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { AssistantStreamRelay } from '../mapping/assistant-stream.js'
+import type { UsageTally } from '../mapping/quota.js'
 import type { FailureTracker, SessionFailureRecord } from '../mapping/session-failure.js'
 import type { AgentHandle } from '../port/types.js'
 import type { ToolPresenter } from '../presentation/presenter.js'
@@ -37,6 +38,8 @@ export interface InflightPrompt {
    * `end_turn` 应答，记录放进应答的 `_meta`（ACP v1 的约定），不再是一个 JSON-RPC 错误。
    */
   failure?: SessionFailureRecord
+  /** 这一轮的花费，随助手消息逐步记；结算时成为 `usage` 与 `_meta.quota` */
+  readonly usage: UsageTally
   readonly resolve: (reason: StopReason) => void
   readonly reject: (error: Error) => void
 }

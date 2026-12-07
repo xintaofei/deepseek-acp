@@ -142,6 +142,16 @@ export interface SessionLifecycle {
    * @throws 回退点认不出或不可用时抛 `RewindPointUnresolved`
    */
   rewind(agent: Agent, messageId: string): 'rewound' | 'beforeCompaction'
+  /**
+   * 按会话 id 串行执行。
+   *
+   * 恢复一条会话会取得它日志的写所有权；同一个 id 的两次恢复同时跑，必有一方失败。
+   * 锁表**按 agent 注册表共用**：同一进程里的每条连接（每个 bridge 一个端口）共用一个
+   * 注册表与一份持久化，各自一张锁表就挡不住跨连接的竞争。
+   * @param sessionId - 会话 id
+   * @param task - 持锁期间要做的事
+   */
+  withLock<T>(sessionId: SessionId, task: () => Promise<T>): Promise<T>
   /** 该 agent 是否仍在活注册表中且为同一对象（防同 id 冒充） */
   isLive(agent: Agent): boolean
   /**
@@ -450,6 +460,29 @@ export interface AgentDriver {
   whenIdle(agent: Agent): Promise<void>
 }
 
+/** 标题不合格：规范化之后是空的。协议层报 `-32602`。 */
+export class TitleInvalid extends Error {
+  override readonly name = 'TitleInvalid'
+}
+
+/** 会话标题的写入面。 */
+export interface TitlePlane {
+  /**
+   * 给一条**活着的**会话改名，并等它落盘。
+   *
+   * 写进日志（`session/title`，来源 `user`），因此随会话恢复；并且**钉住**标题——此后
+   * 不再自动生成，这正是规范对 `session/set_title` 的要求。按 id 找的是进程内**任何**
+   * 活会话，不限于本连接开着的：同一进程里另一条连接开着它时，它照样在列表里。
+   *
+   * 返回前刷盘：日志是批量延迟写的，不等的话应答之后紧跟的 `session/list` 会读到旧标题。
+   * @param sessionId - 会话 id
+   * @param title - 客户端给的原文；规范化（裁空白、按字节截断）后存
+   * @returns 实际存下的标题；这个 id 此刻没有活会话时 undefined
+   * @throws 规范化后为空时抛 {@link TitleInvalid}
+   */
+  renameLive(sessionId: SessionId, title: string): Promise<string | undefined>
+}
+
 /** 协议层可见的全部宿主能力。 */
 export interface HarnessPort {
   readonly sessions: SessionLifecycle
@@ -479,6 +512,8 @@ export interface HarnessPort {
   readonly providers: ProviderPlane | undefined
   /** 图片输入面；组合没挂附件服务时 undefined */
   readonly images: ImagePlane | undefined
+  /** 会话改名（`session/set_title`）；组合没挂 `dsh-session-title` 时缺席 */
+  readonly titles: TitlePlane | undefined
   /**
    * 当前注册着适配器的全部 provider 路由。
    *

@@ -192,6 +192,13 @@ export interface TestHarness {
    * > 另一个去 load 同一会话）。按 D4「纯下游」的约束我们不改上游，只能规避。
    */
   retire: () => Promise<void>
+  /**
+   * 在**同一个** Context 上再挂一条 ACP 连接（第二个 bridge），返回它的客户端一侧，已握手。
+   *
+   * 两条连接共用 agent 注册表与持久化——同一进程里多个客户端连着同一个宿主就是这样。
+   * 跨连接的竞争（一边临时恢复、另一边打开同一条会话）只能这样测出来。
+   */
+  connectAnother: () => Promise<ClientContext>
 }
 
 /** 等待条件成立。 */
@@ -605,9 +612,21 @@ export async function createHarness(
     },
   })
 
+  const connectAnother = async (): Promise<ClientContext> => {
+    const { a, b } = pipePair()
+    // 包一层新对象再挂：Cordis 按插件对象的身份去重，同一个 `bridge` 再挂一次不是第二条
+    // 连接，而是替换掉第一条。
+    const second = { name: 'deepseek-acp-second', inject: bridge.inject, Config: bridge.Config, apply: bridge.apply }
+    await ctx.plugin(second, { provider: FAKE_PROVIDER, model: FAKE_MODEL, ...options.config, stream: a } as never)
+    const client = createClientApp().onNotification('session/update', () => {}).connect(b)
+    await client.agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    return client.agent
+  }
+
   return {
     ctx,
     acp,
+    connectAnother,
     updates,
     logs,
     llm,

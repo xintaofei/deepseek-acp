@@ -19,6 +19,7 @@ import { mapEvent } from '../mapping/updates.js'
 import { ToolPresenter } from '../presentation/presenter.js'
 import type { SessionRecord } from '../session/table.js'
 import { visibleEvents } from '../session/rewind.js'
+import { airMeta } from './air.js'
 import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
@@ -65,6 +66,12 @@ export async function restoreSession(
   params: RestoreParams,
   method: string,
 ): Promise<SessionRecord> {
+  // 持会话锁恢复：`session/set_title` 改一条没开着的会话时会临时恢复它，两边同时恢复
+  // 会争同一条日志的写所有权。
+  return await bridge.withSessionLock(params.sessionId as SessionId, () => restoreLocked(bridge, params, method))
+}
+
+async function restoreLocked(bridge: Bridge, params: RestoreParams, method: string): Promise<SessionRecord> {
   const sessionId = params.sessionId as SessionId
   // seq 在恢复之前分配：MCP 前缀是**连接内**的隔离标识，与会话原先那次是哪个
   // 序号无关——同一个会话在新连接里恢复，拿到的是新连接内的序号。
@@ -158,12 +165,36 @@ export async function handleLoadSession(
   validateRestore(params)
 
   const sessionId = params.sessionId as SessionId
+  // 读历史、恢复、发完重放，全程持会话锁。`session/set_title` 也拿这把锁：
+  //  - 锁外读历史的话，临时恢复改名正好插在读与恢复之间，重放的是改名之前的那份；
+  //  - 恢复完就放锁的话，改名走「开着的」那条路，它的实时标题更新抢在重放之前到达，
+  //    客户端最后显示的反而是重放里的旧标题。
+  const record = await bridge.withSessionLock(sessionId, () => loadLocked(bridge, params, catalog, sessionId))
+
+  // 沙箱模式与 plan 状态都写在会话日志里，因此这里读到的是**恢复出来的**那个
+  // 状态，而不是部署默认——恢复一个当初放宽过权限的会话，控件要如实显示放宽
+  // 后的状态。
+  const options = await optionsFor(bridge, record)
+  const modes = modeStateFor(bridge.port.modes, record.handle.agent)
+  return {
+    ...(options.length > 0 ? { configOptions: options } : {}),
+    ...(modes === undefined ? {} : { modes }),
+  }
+}
+
+/** `session/load` 持锁的那一段：读历史、恢复、发重放。 */
+async function loadLocked(
+  bridge: Bridge,
+  params: LoadSessionRequest,
+  catalog: NonNullable<Bridge['port']['catalog']>,
+  sessionId: SessionId,
+): Promise<SessionRecord> {
   // 先取历史再恢复：日志读不出来（不存在 / 损坏）时不该留下一个已发布的 agent。
   // 而「不存在」与「损坏」对客户端是两件事，就地分开——见 rethrowMissingSession。
   const events = await catalog
     .events(sessionId)
     .catch(async (error: unknown) => await rethrowMissingSession(bridge, sessionId, error))
-  const record = await restoreSession(bridge, params, 'session/load')
+  const record = await restoreLocked(bridge, params, 'session/load')
   const { presenter, cwd } = record
 
   // 被 `_session/rewind` 退掉的回合不重放：客户端编辑消息时已经把它们从界面上
@@ -187,15 +218,11 @@ export async function handleLoadSession(
   // 命令快照跟在历史后面一起发。这里不需要 `session/new` 那套延后：会话 id 是
   // **客户端自己给的**，它早就认识这个会话。
   const commands = await commandsUpdate(bridge, record)
-  await bridge.notifyAwaited(sessionId, commands === undefined ? replay : [...replay, commands])
-
-  // 沙箱模式与 plan 状态都写在会话日志里，因此这里读到的是**恢复出来的**那个
-  // 状态，而不是部署默认——恢复一个当初放宽过权限的会话，控件要如实显示放宽
-  // 后的状态。
-  const options = await optionsFor(bridge, record)
-  const modes = modeStateFor(bridge.port.modes, record.handle.agent)
-  return {
-    ...(options.length > 0 ? { configOptions: options } : {}),
-    ...(modes === undefined ? {} : { modes }),
-  }
+  // AIR `loadReplayEnd`：排在全部重放之后、应答之前，告诉客户端「历史到此为止，之后都
+  // 是实时的」。空历史也发；不带 `title` / `updatedAt`——那两个字段给 `null` 是清空。
+  const end: SessionUpdate[] = bridge.loadReplayEnd
+    ? [{ sessionUpdate: 'session_info_update', _meta: airMeta({ loadReplayEnd: true }) }]
+    : []
+  await bridge.notifyAwaited(sessionId, [...replay, ...(commands === undefined ? [] : [commands]), ...end])
+  return record
 }

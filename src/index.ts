@@ -57,7 +57,8 @@ import { handleNewSession } from './protocol/session-new.js'
 import { handlePrompt } from './protocol/session-prompt.js'
 import { handleSteering, parseSteeringRequest, SESSION_STEERING_METHOD } from './protocol/session-steering.js'
 import { handleRewind, parseRewindRequest, SESSION_REWIND_METHOD } from './protocol/session-rewind.js'
-import { negotiateAir } from './protocol/air.js'
+import { handleSetTitle } from './protocol/session-title.js'
+import { echoedAir, negotiateAir } from './protocol/air.js'
 import { SessionTable, settlePrompt } from './session/table.js'
 import { internalError } from './codec/errors.js'
 
@@ -120,6 +121,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     sessionRewind: false,
     sessionFailure: false,
     notices: false,
+    loadReplayEnd: false,
     readDelegate(sessionId: SessionId) {
       const conn = connection
       // 能力位在握手时定下（`fsRead`），连接在 `onConnect` 时捕获；两者都没有
@@ -157,6 +159,9 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
         bridge.notify(sessionId, update)
       }, 0)
     },
+    withSessionLock<T>(sessionId: SessionId, task: () => Promise<T>): Promise<T> {
+      return port.sessions.withLock(sessionId, task)
+    },
     assertOpen() {
       if (table.closed) throw internalError('the ACP bridge has been disposed')
     },
@@ -183,6 +188,11 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     }
 
     const inflight = record.inflight
+    // 在途期间的每一步都记在这次 prompt 的账上（I1：每会话至多一个在途）。模型取消息
+    // **自己记着的**那个：请求跑着的时候客户端可以换模型，会话的当前选择那时已经变了。
+    if (inflight !== undefined && event.type === 'assistant/message' && event.data.usage !== undefined) {
+      inflight.usage.add(event.data.message.source.model, event.data.usage)
+    }
     const failed =
       event.type === 'turn/end' &&
       event.data.reason.kind === 'error' &&
@@ -331,6 +341,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       bridge.sessionRewind = air.has('sessionRewind')
       bridge.sessionFailure = air.has('sessionFailure')
       bridge.notices = clientSupportsNotices(params)
+      bridge.loadReplayEnd = air.has('loadReplayEnd')
       fsRead = clientSupportsFsRead(params)
       // 记一行客户端能力位：一切降级行为的排查都从这里开始。走 stderr（AC-G1），
       // 且只在挂了 exporter 的组合里可见——测试装配不挂，因此不吵。
@@ -340,12 +351,13 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
         // 与 `persistent` 同构：能力位跟着组合走，不跟着愿望走。
         providers: port.providers !== undefined,
         image: port.images !== undefined,
+        title: port.titles !== undefined,
         // 终端登录是 opt-in 的方法类型：只发给声明认得它的客户端，其余照旧拿空
         // 数组。**必须读 `params`**——这是本 handler 里唯一一处「应答内容取决于
         // 请求」的地方，漏掉的表现不是报错，是老客户端收到一个没准备好的变体。
         terminalAuth: clientSupportsTerminalAuth(params),
         // AIR 扩展的能力表是**回声**：只对声明了它的客户端说「我也支持」。
-        airCapabilities: [...air],
+        airCapabilities: echoedAir(air),
       })
     })
     .onRequest('authenticate', () => {
@@ -364,6 +376,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     .onRequest('session/close', ({ params }) => handleCloseSession(bridge, params))
     .onRequest('session/resume', ({ params }) => handleResumeSession(bridge, params))
     .onRequest('session/fork', ({ params }) => handleForkSession(bridge, params))
+    .onRequest('session/set_title', ({ params }) => handleSetTitle(bridge, params))
     .onRequest('providers/list', ({ params }) => handleListProviders(bridge, params))
     .onRequest('providers/set', ({ params }) => handleSetProvider(bridge, params))
     .onRequest('providers/disable', ({ params }) => handleDisableProvider(bridge, params))

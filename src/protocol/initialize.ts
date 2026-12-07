@@ -210,6 +210,7 @@ export function handleInitialize(
     terminalAuth?: boolean
     providers?: boolean
     image?: boolean
+    title?: boolean
     airCapabilities?: readonly string[]
   } = {
     persistent: false,
@@ -257,6 +258,8 @@ export function handleInitialize(
         close: {},
         fork: {},
         ...(options.persistent ? { list: {}, resume: {} } : {}),
+        // 跟着标题服务走：没挂它就没有地方存标题。
+        ...(options.title === true ? { title: {} } : {}),
       },
       // `providers/*` 同样**按组合动态声明**：组合没挂可写的设置服务时整个 plane
       // 缺席，三个方法会拒绝，此时声明它等于让客户端画一个必然报错的配置表单。

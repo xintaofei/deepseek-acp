@@ -111,7 +111,7 @@ describe('sessionFailure：持久的结构化记录', () => {
 
     const result = await prompt(h, s, '你好')
     expect(result.stopReason).toBe('end_turn')
-    expect(result._meta).toBeUndefined()
+    expect((result._meta as Record<string, unknown>)['jetbrains']).toBeUndefined()
     const records = failures(seen)
     expect(records.map((r) => [r['id'], r['revision'], r['severity'], r['category']])).toEqual([
       ['1:1:error', 1, 'warning', 'connection'],
@@ -130,8 +130,7 @@ describe('sessionFailure：持久的结构化记录', () => {
 
     const result = await prompt(h, s, '你好')
     expect(result.stopReason).toBe('end_turn')
-    expect(result._meta).toEqual({
-      jetbrains: {
+    expect((result._meta as Record<string, unknown>)['jetbrains']).toEqual({
         air: {
           version: 1,
           sessionFailure: {
@@ -143,7 +142,6 @@ describe('sessionFailure：持久的结构化记录', () => {
             actions: ['retry', 'new_session'],
           },
         },
-      },
     })
     // 最终那条也由映射流出来，与应答里的是同一条（客户端按 id 与 revision 去重）。
     expect(failures(seen).map((r) => r['revision'])).toEqual([1, 2, 3])
@@ -309,7 +307,7 @@ describe('sessionFailure：持久的结构化记录', () => {
     const result = await pending
     release()
     expect(result.stopReason).toBe('cancelled')
-    expect(result._meta).toBeUndefined()
+    expect((result._meta as Record<string, unknown> | undefined)?.['jetbrains']).toBeUndefined()
     // 记录本身已经实时发出去了。
     expect(failures(seen).map((r) => r['id'])).toEqual(['1:error'])
     h.disposeBridge()

@@ -20,6 +20,7 @@ import {
 } from '../codec/prompt.js'
 import { turnEndToStopReason } from '../codec/stop-reason.js'
 import type { CommandOutcome, EncodedImage } from '../port/types.js'
+import { UsageTally } from '../mapping/quota.js'
 import { sessionFailureMeta } from '../mapping/session-failure.js'
 import type { InflightPrompt, SessionRecord } from '../session/table.js'
 
@@ -57,6 +58,7 @@ async function runCommand(
   const inflight: InflightPrompt = {
     messageId: undefined,
     anyTurn: true,
+    usage: new UsageTally(),
     turn: undefined,
     endReason: undefined,
     resolve: settle,
@@ -102,20 +104,26 @@ async function runCommand(
     fail(internalError(`command completion failed: ${detail}`))
   })
   const stopReason = await settled
-  return withFailure({ stopReason }, inflight)
+  return finish(stopReason, inflight)
 }
 
 /**
- * 这一轮以失败结束、且客户端认得 AIR `sessionFailure` 时，把记录放进应答的 `_meta`。
+ * 拼出应答：stop reason、这一轮的花费（`usage` 与 `_meta.quota`，见 mapping/quota.ts），
+ * 以及失败时的 AIR `sessionFailure` 记录。
  *
- * ACP v1 上这是 codex-acp 定下的位置：prompt 照常以 `end_turn` 应答，不再是一个
- * JSON-RPC 错误，客户端在转录里那条记录旁边给出「重试 / 新会话」之类的动作。
+ * 失败记录放进 `_meta` 是 codex-acp 在 ACP v1 上定下的位置：prompt 照常以 `end_turn`
+ * 应答，不再是一个 JSON-RPC 错误，客户端在转录里那条记录旁边给出「重试 / 新会话」。
  */
-function withFailure(response: PromptResponse, inflight: InflightPrompt): PromptResponse {
-  // 被取消的应答不带：`session/cancel` 在带外结算，可能正赶在失败那一轮落盘的时候——
-  // 那时这条记录还没进日志。它已经作为 `session_info_update` 实时发过了，不带也不丢。
-  if (inflight.failure === undefined || response.stopReason === 'cancelled') return response
-  return { ...response, _meta: sessionFailureMeta(inflight.failure) }
+function finish(stopReason: StopReason, inflight: InflightPrompt): PromptResponse {
+  const usage = inflight.usage.usage()
+  // 被取消的应答不带失败记录：`session/cancel` 在带外结算，可能正赶在失败那一轮落盘的
+  // 时候——那时这条记录还没进日志。它已经作为 `session_info_update` 实时发过了，不丢。
+  const failure = inflight.failure === undefined || stopReason === 'cancelled' ? undefined : inflight.failure
+  return {
+    stopReason,
+    ...(usage === undefined ? {} : { usage }),
+    _meta: { ...inflight.usage.quota(), ...(failure === undefined ? {} : sessionFailureMeta(failure)) },
+  }
 }
 
 /**
@@ -244,6 +252,7 @@ export async function handlePrompt(
     inflight = {
       messageId: pending.messageId,
       anyTurn: false,
+      usage: new UsageTally(),
       turn: undefined,
       endReason: undefined,
       resolve,
@@ -284,5 +293,5 @@ export async function handlePrompt(
     })
   })
 
-  return withFailure({ stopReason }, inflight)
+  return finish(stopReason, inflight)
 }

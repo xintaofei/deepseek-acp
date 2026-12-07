@@ -62,6 +62,7 @@ humans.
 | Session restore / list | No; sessions disappear when closed | `load` / `list` / `resume` / `close`, with titles |
 | Session forks | No | `session/fork`, with separate parent and child logs; forks at a chosen message when the client names one |
 | Mid-turn steering | No | `_session/steering`; a message sent during a turn is taken in at its next step |
+| Session rename | No | `session/set_title`, including sessions that are not open; a renamed session is no longer auto-titled |
 | Editing a sent message | No | `_session/rewind` (AIR `sessionRewind`) rewinds to before that message so it can be resent; the log stays append-only and files are not reverted |
 | In-session model switching | No | Model, reasoning level, and file-permission selectors |
 | Slash commands | No | Command catalog; commands do not enter model context |
