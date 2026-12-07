@@ -128,6 +128,20 @@ export interface SessionLifecycle {
     readDelegate?: ClientTextReader
     forkPoint?: ForkPoint
   }): Promise<AgentHandle & { readonly cwd: string | undefined }>
+  /**
+   * 把会话退回到某条用户消息之前（`_session/rewind`）。
+   *
+   * **只记下截断点、不写日志**：截断标记必须落在一个开着的步骤里，所以它在下一轮
+   * 第一步才写进去（见 `src/session/rewind.ts`）。在那之前，fork 与这条会话的
+   * 回退点解析都已经按截断后的样子看待它。
+   *
+   * 调用方负责先确认会话空闲。
+   * @param agent - 该会话的 agent
+   * @param messageId - 要改的那条用户消息的 id
+   * @returns `rewound` 已记下；`beforeCompaction` 那条消息已被压缩进摘要，什么都没变
+   * @throws 回退点认不出或不可用时抛 `RewindPointUnresolved`
+   */
+  rewind(agent: Agent, messageId: string): 'rewound' | 'beforeCompaction'
   /** 该 agent 是否仍在活注册表中且为同一对象（防同 id 冒充） */
   isLive(agent: Agent): boolean
   /**

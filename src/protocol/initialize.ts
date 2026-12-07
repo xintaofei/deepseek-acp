@@ -168,6 +168,8 @@ export function describeClient(params: InitializeRequest): string {
     // 还是「新客户端但没开」。
     `auth.terminal=${shown(caps?.auth?.terminal)}`,
     `_meta.terminal-auth=${shown(caps?._meta?.['terminal-auth'])}`,
+    // 编辑消息的入口不出现时看这一位：AIR 扩展块整个回显，版本号与能力表都在里面。
+    `_meta.jetbrains.air=${shown((caps?._meta?.['jetbrains'] as { air?: unknown } | undefined)?.air)}`,
   ].join('  ')
 }
 
@@ -186,10 +188,17 @@ export function describeClient(params: InitializeRequest): string {
  * 登录是一条 opt-in 的方法类型，没声明的客户端拿到它只会困惑。
  * @param options.persistent - 组合是否挂了持久化后端
  * @param options.terminalAuth - 客户端是否认得终端登录
+ * @param options.sessionRewind - 客户端是否声明了 AIR 的 `sessionRewind`
  * @returns 本 bridge 的 initialize 应答
  */
 export function handleInitialize(
-  options: { persistent: boolean; terminalAuth?: boolean; providers?: boolean; image?: boolean } = {
+  options: {
+    persistent: boolean
+    terminalAuth?: boolean
+    providers?: boolean
+    image?: boolean
+    sessionRewind?: boolean
+  } = {
     persistent: false,
   },
 ): InitializeResponse {
@@ -253,6 +262,14 @@ export function handleInitialize(
     // `_session/steering`（见 `session-steering.ts`）的能力位。放在**顶层** `_meta`
     // 而不是 `agentCapabilities` 里，是照抄 claude-agent-acp / codex-acp 的既成约定，
     // 客户端读的就是这个位置。无条件声明：它只依赖上游 `agent.steer`，与组合无关。
-    _meta: { steering: { supported: true } },
+    //
+    // `jetbrains.air` 是 AIR 扩展的能力表，**只回声客户端声明过的项**：没声明
+    // `sessionRewind` 的客户端拿不到它，`_session/rewind` 对它也是 `-32601`。
+    _meta: {
+      steering: { supported: true },
+      ...(options.sessionRewind === true
+        ? { jetbrains: { air: { version: 1, capabilities: ['sessionRewind'] } } }
+        : {}),
+    },
   }
 }

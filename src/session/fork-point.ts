@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto'
 import type { AssistantMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { invalidParams } from '../codec/errors.js'
+import { visibleEvents } from './rewind.js'
 
 /** 客户端指名的分叉点。 */
 export interface ForkPoint {
@@ -242,8 +243,10 @@ function matchedTurn(events: readonly SessionEvent[], point: ForkPoint): number 
  * @returns 可安全用作种子的最后一个事件下标
  * @throws 认不出这条消息、或它所在的回合没闭合时抛 {@link ForkPointUnresolved}
  */
-export function forkPointBoundary(events: readonly SessionEvent[], point: ForkPoint): number {
-  const turn = matchedTurn(events, point)
+export function forkPointBoundary(events: readonly SessionEvent[], point: ForkPoint, pendingCut?: number): number {
+  // 被回退掉的回合不能当分叉点：客户端那边它们已经不存在了，同一段文本若在新分支
+  // 里又出现一次，按「第几次出现」数也会数错。
+  const turn = matchedTurn(visibleEvents(events, pendingCut), point)
   if (turn === undefined) {
     throw new ForkPointUnresolved(`fork point message ${point.messageId} was not found in the parent session`)
   }

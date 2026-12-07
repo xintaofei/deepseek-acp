@@ -17,6 +17,7 @@ import { AssistantStreamRelay } from '../mapping/assistant-stream.js'
 import { mapEvent } from '../mapping/updates.js'
 import { ToolPresenter } from '../presentation/presenter.js'
 import type { SessionRecord } from '../session/table.js'
+import { visibleEvents } from '../session/rewind.js'
 import { sameWorkspace } from '../session/workspace-path.js'
 import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
@@ -163,7 +164,9 @@ export async function handleLoadSession(
   const record = await restoreSession(bridge, params, 'session/load')
   const { presenter, cwd } = record
 
-  const replay = replayUpdates(events, {
+  // 被 `_session/rewind` 退掉的回合不重放：客户端编辑消息时已经把它们从界面上
+  // 删了，重新打开会话时再冒出来，就是一段用户撤回过的对话又回来了。
+  const replay = replayUpdates(visibleEvents(events), {
     presenter,
     terminal: { enabled: bridge.terminalOutput, cwd },
     replay: true,

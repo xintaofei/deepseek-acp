@@ -13,10 +13,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { SANDBOX_MODES, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
-import { ReasoningEffortId, createUserMessage, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import { ReasoningEffortId, createSystemMessage, createUserMessage, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 // 分叉时要给出继承前缀的长度，而那是个 branded number：裸 `seed.length` 编译不过。
-import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 // 这一行同时干两件事：把 `sessionPersistence` 合并到 Context 的服务表上（本 port
 // 只 inject `agents`，持久化走 `ctx.get` 这条可选路径；没有它 `get` 的返回值是
 // any，下面的 header 映射会静默失去类型检查），以及给 `readStored` 一个入参类型。
@@ -52,6 +52,7 @@ import { WORKSPACE_ORDER, WORKSPACE_SECTION, localDate, renderWorkspace } from '
 import { mountMcpServers } from '../mcp/mount.js'
 import type { McpMountSpec } from '../mcp/spec.js'
 import { forkPointBoundary, type ForkPoint } from '../session/fork-point.js'
+import { planTombstone, resolveRewindTarget, rewoundRanges } from '../session/rewind.js'
 import type {
   AgentHandle,
   CommandPlane,
@@ -195,13 +196,41 @@ async function readStored(
  * 更早的地方拦下来并说清楚（见 `src/protocol/session-fork.ts`）。
  * @param events - 父会话的完整事件日志，按 seq 升序
  * @param point - 客户端指名的分叉点；缺席时按上面的尾部规则取
+ * @param pendingCut - 父会话已应答、还没落盘的回退截断点
  * @returns 可安全用作种子的前缀；父会话尚无事件时为空
  * @throws 给了分叉点却认不出来时抛 `ForkPointUnresolved`
  */
-function forkSeed(events: readonly SessionEvent[], point: ForkPoint | undefined): readonly SessionEvent[] {
+function forkSeed(
+  events: readonly SessionEvent[],
+  point: ForkPoint | undefined,
+  pendingCut: number | undefined,
+): readonly SessionEvent[] {
   // 指名了分叉点就按它截。这条路径**不**再走下面的尾部退让：那是给「日志停在
   // 半截回合上」兜底的，而分叉点自己已经落在某个 `turn/end` 上。
-  if (point !== undefined) return events.slice(0, forkPointBoundary(events, point) + 1)
+  if (point !== undefined) return events.slice(0, forkPointBoundary(events, point, pendingCut) + 1)
+  // 父会话有一个已应答、还没落盘的回退：客户端眼里截断点之后的回合已经没了，
+  // 子会话不该把它们继承回来。
+  //
+  // 截到**上一个可见回合的 `turn/end`** 为止，有两处都不能少：
+  //
+  //  - 不截在截断点（那一轮的 `turn/start`）之前：两者之间躺着把被改那条消息放进
+  //    收件箱的 `agent/inbox/spliced`。子会话从种子里折出收件箱时会看到一条「进了、
+  //    还没被认领」的消息，一开第一轮就把它当作待办跑掉——被撤回的那句话在子会话
+  //    里又说了一遍。
+  //  - 要跳过**更早的回退已经遮住**的回合：那些回合的截断标记写在它们之后的第一轮
+  //    里，而那一轮可能正是这次被撤回的。停在被遮住的回合末尾，种子就带着那段历史
+  //    却丢了遮住它的标记，子会话的模型会重新看见它。
+  if (pendingCut !== undefined) {
+    const hidden = rewoundRanges(events)
+    let lastEnd = -1
+    for (let index = Math.min(pendingCut, events.length) - 1; index >= 0; index -= 1) {
+      if (events[index]?.type !== 'turn/end') continue
+      if (hidden.some((range) => index >= range.from && index < range.to)) continue
+      lastEnd = index
+      break
+    }
+    events = events.slice(0, lastEnd + 1)
+  }
   // 从后往前找第一个回合边界。找到 `turn/end` 说明最后一个回合是关上的，整段
   // 都能用；找到 `turn/start` 说明它之后的事件属于一个没结束的回合。
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -451,6 +480,74 @@ export function createInProcessPort(ctx: Context): HarnessPort {
       },
     }
   }
+
+  // ── 回退（`_session/rewind`）──────────────────────────────────────
+  //
+  // 已应答、还没落盘的截断点，按 agent 记。WeakMap：会话关掉、agent 被回收，这条
+  // 记录跟着消失——那时回退等于没发生，日志原样，不会留下半截状态。
+  //
+  // **只在内存里**：进程在 rewind 与下一个 prompt 之间退出，这次回退就丢了，重新
+  // 打开会话看到的是回退前的历史。客户端的做法是 rewind 之后立刻发 prompt，窗口
+  // 只有一个往返；为它另写一份侧文件，换来的是一份要与日志保持一致的第二真相。
+  const pendingRewinds = new WeakMap<Agent, { readonly cutSeq: number; readonly targetSeq: number }>()
+
+  /**
+   * 在这一步里写下截断标记。
+   *
+   * 由 `step/start` 触发但**不在它的发布回调里写**：上游禁止在一次 append 的发布
+   * 过程中再 append。挪到微任务里，发布已经结束，而模型请求还远没发出去（中间隔着
+   * 异步的组装），这一步一定还开着。保险起见仍然现场核对一次：万一这一步已经关了，
+   * 截断点留着等下一步——写在步骤之外的 `system/message` 会让日志在重载时被判为
+   * 损坏，整条会话打不开。
+   */
+  const materializeRewind = (agent: Agent, turn: number, step: number): void => {
+    const pending = pendingRewinds.get(agent)
+    if (pending === undefined || agents.get(agent.id) !== agent) return
+    const events = agent.session.snapshotEvents()
+    let currentTurnStart: number | undefined
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event === undefined) continue
+      if (event.type === 'step/end' || event.type === 'turn/end') return
+      if (event.type === 'step/start' && (event.data.turn !== turn || event.data.step !== step)) return
+      if (event.type === 'turn/start') {
+        currentTurnStart = index
+        break
+      }
+    }
+    if (currentTurnStart === undefined) return
+    pendingRewinds.delete(agent)
+
+    const plan = planTombstone(events, agent.session.surface.nodes, pending.cutSeq, pending.targetSeq, currentTurnStart)
+    if (plan === undefined) {
+      // 期间那条消息被压缩进了摘要（回合开头的自动压缩）。没有能安全遮住的区间，
+      // 只能放弃这次回退——历史比客户端以为的多，但不会是错的。
+      ctx.logger?.warn?.(`rewind of session ${agent.id} was dropped: its rewind point was compacted before it took effect`)
+      return
+    }
+    try {
+      agent.session.append([
+        [
+          'system/message',
+          { turn, step, message: createSystemMessage('') },
+          {
+            surfaceOp: { op: 'replace', startSeq: SessionSeq(plan.startSeq), endSeq: SessionSeq(plan.endSeq) },
+            sourceEventSeqs: plan.shadowed.map((seq) => SessionSeq(seq)),
+          },
+        ],
+      ])
+    } catch (error: unknown) {
+      ctx.logger?.warn?.(`rewind of session ${agent.id} failed to take effect: ${String(error)}`)
+    }
+  }
+
+  ctx.on('session/event', (session, event: SessionEvent) => {
+    if (event.type !== 'step/start') return
+    const agent = agents.get(session.header.id)
+    if (agent === undefined || agent.session !== session || !pendingRewinds.has(agent)) return
+    const { turn, step } = event.data
+    queueMicrotask(() => materializeRewind(agent, turn, step))
+  })
 
   const catalog: SessionCatalog | undefined =
     persistence === undefined
@@ -830,7 +927,9 @@ export function createInProcessPort(ctx: Context): HarnessPort {
         const parentCwd = liveParent?.header.cwd ?? stored?.meta.cwd
         // 分叉点也在这里解析，理由与上面同源：协议层看不到**活**会话的事件，
         // 让它自己再读一遍盘，读到的还会是少了最后几条的那份。
-        const seed = forkSeed(liveParent?.snapshotEvents() ?? stored?.events ?? [], forkPoint)
+        const liveAgent = agents.get(parentSessionId)
+        const pendingCut = liveAgent === undefined ? undefined : pendingRewinds.get(liveAgent)?.cutSeq
+        const seed = forkSeed(liveParent?.snapshotEvents() ?? stored?.events ?? [], forkPoint, pendingCut)
 
         // **`agents.create` 而不是 `ctx.sessions.fork`。** 后者看起来更贴切，但它
         // 造的是一个**没有 agent 的裸会话**（内部也就是 `sessions.create(childId,
@@ -875,6 +974,20 @@ export function createInProcessPort(ctx: Context): HarnessPort {
       },
       hasLive(sessionId: SessionId): boolean {
         return agents.get(sessionId) !== undefined
+      },
+      rewind(agent: Agent, messageId: string) {
+        const pending = pendingRewinds.get(agent)
+        const target = resolveRewindTarget(
+          agent.session.snapshotEvents(),
+          agent.session.surface.nodes,
+          messageId,
+          pending?.cutSeq,
+        )
+        if (target.kind === 'beforeCompaction') return 'beforeCompaction'
+        // 覆盖而不是叠加：新的截断点一定在旧的之前（旧截断点之后的消息上面已经
+        // 认不出来了），一个更早的截断包含了更晚的那个。
+        pendingRewinds.set(agent, { cutSeq: target.cutSeq, targetSeq: target.targetSeq })
+        return 'rewound'
       },
       isLive(agent: Agent): boolean {
         // 身份比对而非仅比 id：agent-loop 单独重载会释放其 agent，

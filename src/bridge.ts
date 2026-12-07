@@ -42,6 +42,11 @@ export interface Bridge {
    */
   compaction: boolean
   /**
+   * 客户端是否声明了 AIR 的 `sessionRewind`；同样在 `initialize` 时确定。没声明时
+   * `_session/rewind` 一律 `-32601`（见 `src/protocol/session-rewind.ts`）。
+   */
+  sessionRewind: boolean
+  /**
    * 取这个会话的文本读委托（US-25）；客户端没声明 `fs.readTextFile` 时返回
    * `undefined`，会话就全程走磁盘。
    *

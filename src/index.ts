@@ -55,6 +55,12 @@ import { handleSetMode } from './protocol/session-mode.js'
 import { handleNewSession } from './protocol/session-new.js'
 import { handlePrompt } from './protocol/session-prompt.js'
 import { handleSteering, parseSteeringRequest, SESSION_STEERING_METHOD } from './protocol/session-steering.js'
+import {
+  clientSupportsSessionRewind,
+  handleRewind,
+  parseRewindRequest,
+  SESSION_REWIND_METHOD,
+} from './protocol/session-rewind.js'
 import { SessionTable, settlePrompt } from './session/table.js'
 import { internalError } from './codec/errors.js'
 
@@ -114,6 +120,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     terminalOutput: false,
     elicitation: false,
     compaction: false,
+    sessionRewind: false,
     readDelegate(sessionId: SessionId) {
       const conn = connection
       // 能力位在握手时定下（`fsRead`），连接在 `onConnect` 时捕获；两者都没有
@@ -298,6 +305,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       bridge.terminalOutput = clientSupportsTerminal(params)
       bridge.elicitation = clientSupportsElicitation(params)
       bridge.compaction = clientSupportsCompaction(params)
+      bridge.sessionRewind = clientSupportsSessionRewind(params.clientCapabilities?._meta)
       fsRead = clientSupportsFsRead(params)
       // 记一行客户端能力位：一切降级行为的排查都从这里开始。走 stderr（AC-G1），
       // 且只在挂了 exporter 的组合里可见——测试装配不挂，因此不吵。
@@ -311,6 +319,8 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
         // 数组。**必须读 `params`**——这是本 handler 里唯一一处「应答内容取决于
         // 请求」的地方，漏掉的表现不是报错，是老客户端收到一个没准备好的变体。
         terminalAuth: clientSupportsTerminalAuth(params),
+        // AIR 扩展的能力表是**回声**：只对声明了它的客户端说「我也支持」。
+        sessionRewind: bridge.sessionRewind,
       })
     })
     .onRequest('authenticate', () => {
@@ -336,6 +346,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     .onRequest('session/set_mode', ({ params }) => handleSetMode(bridge, params))
     .onRequest('session/prompt', ({ params }) => handlePrompt(bridge, params))
     .onRequest(SESSION_STEERING_METHOD, parseSteeringRequest, ({ params }) => handleSteering(bridge, params))
+    .onRequest(SESSION_REWIND_METHOD, parseRewindRequest, ({ params }) => handleRewind(bridge, params))
     .onNotification('session/cancel', ({ params }) => {
       handleCancel(bridge, params)
     })
