@@ -16,6 +16,16 @@ export function internalError(detail: string): RequestError {
 }
 
 /**
+ * 一轮以模型失败结束 —— `internalError` 加上结构化的 `data`（见
+ * `mapping/session-failure.ts` 的 `failureErrorData`），客户端不用解析文字就能分类。
+ * @param detail - 可读原因，进 `message`
+ * @param data - 错误的 `data`
+ */
+export function turnFailedError(detail: string, data: unknown): RequestError {
+  return RequestError.internalError(data, detail)
+}
+
+/**
  * 指名的东西不存在 —— 会话 id 找不到对应的日志。
  *
  * 与另外两个的区别在于**客户端该做什么**，这正是错误码唯一的用处：

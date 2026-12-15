@@ -75,13 +75,16 @@ describe('_session/rewind：能力协商', () => {
     expect(init._meta).toMatchObject({ jetbrains: { air: { version: 1, capabilities: ['sessionRewind'] } } })
   })
 
-  it('没声明的客户端拿不到回声，调用得到 -32601', async () => {
+  it('不是 AIR 的客户端也能回退：握手带 _meta.rewind，没有 AIR 回声', async () => {
     const { h, init } = await boot({})
+    expect(init._meta).toMatchObject({ rewind: { supported: true } })
     expect((init._meta as Record<string, unknown> | undefined)?.['jetbrains']).toBeUndefined()
     const s = await newSession(h)
     await prompt(h, s, 'first')
     await prompt(h, s, 'second')
-    await expect(rewind(h, s, cursorFor(h, s, 'second'))).rejects.toMatchObject({ code: -32601 })
+    expect(await rewind(h, s, cursorFor(h, s, 'second'))).toEqual({ rewound: true })
+    await prompt(h, s, 'second-edited')
+    expect(lastUserTurns(h)).toEqual(['first', 'second-edited'])
   })
 })
 

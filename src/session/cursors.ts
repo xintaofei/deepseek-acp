@@ -2,8 +2,9 @@
  * 会话游标（ACP unstable 的 session cursors RFD）：会话里某个方法能在那里动手的位置。
  *
  * 本 agent 只宣告一种：**某一轮第一条用户消息之前**。`session/fork` 带着它的
- * `cursorId` 复制那一轮之前的历史；声明了 AIR `sessionRewind` 的客户端还能拿它
- * `_session/rewind`（见 `./rewind.ts`）。
+ * `cursorId` 复制那一轮之前的历史；`_session/rewind`（见 `./rewind.ts`）也认它，
+ * 对所有客户端开放。只有声明了 AIR `sessionRewind` 的客户端，游标的能力表上才写出
+ * `rewind`（那个键不在标准游标 schema 里）。
  *
  * `cursorId` 是 `before:<用户消息 id>`，id 是日志里那条 `user/message` 的持久 id
  * ——实时、每次重放、重启之后都一样，本 agent 不必另存游标。

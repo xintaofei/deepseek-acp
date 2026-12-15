@@ -108,6 +108,28 @@ describe('TC-RETRY-02 不该重试的失败', () => {
     h.disposeBridge()
   }, 30_000)
 
+  it('失败的 prompt 错误带结构化 data：失败码、大类、恢复动作（不读文字也能分类）', async () => {
+    const h = await createHarness({ retry: true })
+    const sessionId = await newSession(h)
+    h.llm.failNext = [{ code: 'AUTH', status: 401, message: 'Authentication Fails' }]
+    await expect(prompt(h, sessionId, '你好')).rejects.toMatchObject({
+      code: -32603,
+      data: { failure: { code: 'AUTH', category: 'access', actions: ['login'] } },
+    })
+    h.disposeBridge()
+  }, 30_000)
+
+  it('额度用完：data 的大类是 limit，没有恢复动作（重试只会再计费失败一次）', async () => {
+    const h = await createHarness()
+    const sessionId = await newSession(h)
+    h.llm.failNext = [{ code: 'ACCOUNT_QUOTA', status: 402, message: 'Insufficient Balance' }]
+    await expect(prompt(h, sessionId, '你好')).rejects.toMatchObject({
+      code: -32603,
+      data: { failure: { code: 'ACCOUNT_QUOTA', category: 'limit', actions: [] } },
+    })
+    h.disposeBridge()
+  }, 30_000)
+
   it('没挂重试插件时，同一个网络错误让这一轮立刻失败 —— 0.9.0 的行为，留作对照', async () => {
     // 这条是下面那些用例的前提自检：要是不挂插件也会重试，「挂上之后会重试」就
     // 什么都没证明。

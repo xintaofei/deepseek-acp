@@ -15,11 +15,11 @@
  * 客户端的用法是先 rewind、成功了再在**同一个会话**上发一个普通的
  * `session/prompt`，内容是改过的那条消息。
  *
- * **opt-in**：客户端在 `initialize` 的 `clientCapabilities._meta.jetbrains.air` 里
- * 声明 `capabilities` 含 `"sessionRewind"`，本 agent 在应答的同一位置回声它（协商见
- * `src/protocol/air.ts`）。没声明
- * 的客户端调这个方法得到 `-32601`——与另外两个适配器一致：一个没打算处理回退的
- * 客户端，不该凭一次误调就让会话历史变短。
+ * **对所有客户端开放**（0.15.0 起）：`initialize` 应答顶层 `_meta.rewind.supported`
+ * 无条件为 `true`，与 `_meta.steering` 同一个位置、同一种写法。下划线前缀本来就是
+ * ACP 扩展方法的约定，不需要先协商 AIR；不打算回退的客户端根本不会调它。
+ * 声明了 AIR `sessionRewind` 的客户端照旧在 `_meta.jetbrains.air` 里拿到回声，游标上
+ * 的 `rewind` 能力也仍只发给它们（那个键不在标准游标 schema 里）。
  *
  * **错误与拒绝的分工**：
  * - `{ rewound: false, reason }` —— 请求没问题，只是此刻做不了，会话原样。
@@ -36,14 +36,11 @@
 
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
-import { internalError, invalidParams, methodNotFound } from '../codec/errors.js'
+import { internalError, invalidParams } from '../codec/errors.js'
 import { RewindPointUnresolved, rewindCursorMessageId } from '../session/rewind.js'
 
 /** 线上的方法名，下划线前缀是 ACP 扩展方法的约定。 */
 export const SESSION_REWIND_METHOD = '_session/rewind'
-
-/** 客户端与本 agent 在 AIR 能力表里用的那个名字。 */
-export const SESSION_REWIND_CAPABILITY = 'sessionRewind'
 
 /** 解析过的回退请求。 */
 export interface RewindRequest {
@@ -88,11 +85,6 @@ export function parseRewindRequest(params: unknown): RewindRequest {
  */
 export function handleRewind(bridge: Bridge, request: RewindRequest): RewindResponse {
   bridge.assertOpen()
-  if (!bridge.sessionRewind) {
-    throw methodNotFound(
-      `${SESSION_REWIND_METHOD} requires the client to declare "${SESSION_REWIND_CAPABILITY}" under clientCapabilities._meta.jetbrains.air`,
-    )
-  }
 
   const record = bridge.table.get(SessionId(request.sessionId))
   if (record === undefined) throw invalidParams(`unknown session: ${request.sessionId}`)

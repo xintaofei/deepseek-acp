@@ -56,11 +56,11 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 | 会话分叉 | ✗ | ✅ `session/fork`，父子各写各的日志；客户端指名时从那条消息分叉，也接受会话游标（`cursor_update` 宣告的 `cursorId`） |
 | 回合中引导 | ✗ | ✅ `_session/steering`，回合进行中补一句，在下一步被吃进去 |
 | 会话改名 | ✗ | ✅ `session/set_title`，没开着的会话也能改；改过之后不再自动生成标题 |
-| 编辑已发消息 | ✗ | ✅ `_session/rewind`（AIR `sessionRewind`），退回到那条消息之前再重发；日志只追加，文件不回退 |
+| 编辑已发消息 | ✗ | ✅ `_session/rewind`，退回到那条消息之前再重发（所有客户端可用，`initialize` 应答里以 `_meta.rewind` 声明）；日志只追加，文件不回退 |
 | 会话内换模型 | ✗ | ✅ 模型、推理档位、文件权限三个选择器；AIR 客户端还能看到推荐值（`recommendedValue`）和每个模型的推理档位 |
 | slash 命令 | ✗ | ✅ 命令目录，不进模型 |
 | 技能（skills） | ✗ | ✅ 模型按需加载；用户可调用的进斜杠补全 |
-| 模型向你提问 | ✗ | ✅ 表单征询；客户端不支持时降级成按钮；AIR 客户端的选项题旁边多一个「其他」框 |
+| 模型向你提问 | ✗ | ✅ 表单征询；客户端不支持时降级成按钮；选项题旁边有一个可选的「其他」框（`<id>_custom`） |
 | MCP server | ✗ 非空即拒绝 | ✅ 按会话挂载，stdio + HTTP，会话间隔离；起不来的报成一张失败卡片、后台重试，`/mcp` 看现状 |
 | 预测下一条输入 | ✗ | ✅ 一轮答完多调一次模型，猜你下一句要说什么，客户端放进空输入框；默认开，见下 |
 | 上下文用量 | ✗ | ✅ `usage_update` 进度条 |
@@ -84,7 +84,9 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 **客户端认得的话，提示不再写进回答。** 声明了 ACP `session.notices` 的客户端，重试提示是一条独立的
 通知（只在当时出现，恢复会话时不补）。声明了 JetBrains AIR `sessionFailure` 的客户端，重试、失败与
 拒答都是转录里一条结构化记录：同一次事故原地更新（「正在重试」→「失败」），附带重试 / 登录 / 新会话
-等动作，恢复会话时照样出现；失败的一轮以 `end_turn` 加这条记录结束，不再报 JSON-RPC 错误。
+等动作，恢复会话时照样出现；失败的一轮以 `end_turn` 加这条记录结束，不再报 JSON-RPC 错误。其余客户端
+拿到的失败仍是 JSON-RPC 错误，`data.failure` 里带上游失败码 `code`（如 `ACCOUNT_QUOTA`、`RATE_LIMIT`、
+`AUTH`）以及同一套 `category` 与 `actions`，不用解析文字就能分类。
 
 **沙箱。** 命令与文件操作同在一道围栏之下（默认 `workspace-write`，可写集是
 `{会话 cwd, 系统临时目录}`），shell 与文件工具共用同一份定义。越界会被拒绝，

@@ -295,10 +295,13 @@ export function handleInitialize(
     // 而不是 `agentCapabilities` 里，是照抄 claude-agent-acp / codex-acp 的既成约定，
     // 客户端读的就是这个位置。无条件声明：它只依赖上游 `agent.steer`，与组合无关。
     //
-    // `jetbrains.air` 是 AIR 扩展的能力表，**只回声客户端声明过的项**：没声明
-    // `sessionRewind` 的客户端拿不到它，`_session/rewind` 对它也是 `-32601`。
+    // `_session/rewind`（见 `session-rewind.ts`）同理，0.15.0 起对所有客户端开放，
+    // 不再要求先协商 AIR。
+    //
+    // `jetbrains.air` 是 AIR 扩展的能力表，**只回声客户端声明过的项**。
     _meta: {
       steering: { supported: true },
+      rewind: { supported: true },
       ...(options.airCapabilities !== undefined && options.airCapabilities.length > 0
         ? airMeta({ capabilities: [...options.airCapabilities] })
         : {}),

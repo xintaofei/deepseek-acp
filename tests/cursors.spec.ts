@@ -3,7 +3,8 @@
  *
  * 一轮第一条用户消息之前一个游标，id 是 `before:<用户消息 id>`；第一轮与 steer 进去的
  * 没有。重放时锚在那条消息之前；实时锚在客户端手上最后一个实体之后（v1 不回显 prompt）。
- * `session/fork` 接受它的 `cursorId`；声明了 AIR `sessionRewind` 的客户端还能拿它回退。
+ * `session/fork` 接受它的 `cursorId`，`_session/rewind` 对所有客户端也认它；游标能力表上的
+ * `rewind` 只写给声明了 AIR `sessionRewind` 的客户端。
  */
 
 import { tmpdir } from 'node:os'

@@ -209,7 +209,11 @@ describe('TC-CMD-03 命令结果呈现', () => {
         sessionId,
         prompt: [{ type: 'text', text: '/plan 帮我设计登录流程' }],
       }),
-    ).rejects.toThrow(/turn failed/)
+    ).rejects.toMatchObject({
+      message: expect.stringMatching(/turn failed/) as unknown,
+      // 不是 AIR 的客户端：错误带结构化 data（没有上游失败码时按服务端故障归类）。
+      data: { failure: { category: 'service', actions: ['retry'] } },
+    })
     h.disposeBridge()
   }, 30_000)
 })

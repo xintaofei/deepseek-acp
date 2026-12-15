@@ -28,6 +28,7 @@ import { clientTextReader } from './answerers/fs-read.js'
 import type { Bridge, AcpBridgeConfig } from './bridge.js'
 import { mapEvent } from './mapping/updates.js'
 import { contentRefusal, isContentRefusalError } from './mapping/refusal-notice.js'
+import { failureErrorData } from './mapping/session-failure.js'
 import { createInProcessPort } from './port/in-process.js'
 import { handleCancel } from './protocol/session-cancel.js'
 import { handleCloseSession } from './protocol/session-close.js'
@@ -63,7 +64,7 @@ import { handleSetTitle } from './protocol/session-title.js'
 import { liveCursorUpdate } from './protocol/session-cursors.js'
 import { echoedAir, isAirClient, negotiateAir } from './protocol/air.js'
 import { SessionTable, settlePrompt } from './session/table.js'
-import { internalError } from './codec/errors.js'
+import { internalError, turnFailedError } from './codec/errors.js'
 
 export type { AcpBridgeConfig } from './bridge.js'
 export { mapEvent } from './mapping/updates.js'
@@ -236,7 +237,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     if (failed !== undefined) {
       // 模型失败立刻以 prompt 错误浮现；普通结束等 whole-agent idle。
       record.inflight = undefined
-      inflight.reject(internalError(`turn failed: ${failed.message}`))
+      inflight.reject(turnFailedError(`turn failed: ${failed.message}`, failureErrorData(failed)))
     } else {
       inflight.endReason = event.data.reason
     }
@@ -285,7 +286,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     if (bridge.sessionFailure) return
     record.inflight = undefined
     const detail = error instanceof Error ? error.message : String(error)
-    inflight.reject(internalError(`turn failed: ${detail}`))
+    inflight.reject(turnFailedError(`turn failed: ${detail}`, failureErrorData(error)))
   })
 
   // ── 审批应答器：dsh 的 approval/request → ACP session/request_permission ──
@@ -332,7 +333,6 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     const conn = connection
     return askUser(request, {
       elicitation: bridge.elicitation,
-      air: bridge.airClient,
       ...(conn === undefined
         ? {}
         : {

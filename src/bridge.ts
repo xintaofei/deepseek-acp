@@ -47,8 +47,9 @@ export interface Bridge {
    */
   compaction: boolean
   /**
-   * 客户端是否声明了 AIR 的 `sessionRewind`；同样在 `initialize` 时确定。没声明时
-   * `_session/rewind` 一律 `-32601`（见 `src/protocol/session-rewind.ts`）。
+   * 客户端是否声明了 AIR 的 `sessionRewind`；同样在 `initialize` 时确定。只决定游标
+   * （`cursor_update`）上带不带 `rewind` 能力——那个键不在标准游标 schema 里。
+   * `_session/rewind` 本身 0.15.0 起对所有客户端开放（见 `src/protocol/session-rewind.ts`）。
    */
   sessionRewind: boolean
   /**

@@ -97,6 +97,34 @@ function titled(title: string, details: string | undefined): { title: string; de
   return { title: head, details: details === undefined ? trimmed : `${trimmed}\n\n${details}` }
 }
 
+/**
+ * 失败的 `session/prompt` 应答所带的 JSON-RPC 错误 `data`（0.15.0 起）。
+ *
+ * 不认得 AIR `sessionFailure` 的客户端拿到的失败一直是一个 JSON-RPC 错误，之前只有
+ * 一句 `turn failed: …`，客户端要分辨「额度用完」「要重新登录」「请求不对」只能去
+ * 猜文字。这里把与 `sessionFailure` 记录同一张表算出的事实放进标准的 `data` 字段：
+ *
+ * ```jsonc
+ * { "failure": { "code": "ACCOUNT_QUOTA", "category": "limit", "actions": [] } }
+ * ```
+ *
+ * - `code`：上游失败码原样（`QUOTA` / `ACCOUNT_QUOTA` / `RATE_LIMIT` / `AUTH` /
+ *   `CONTEXT_WINDOW_EXCEEDED` …）；上游没给时缺席。
+ * - `category` 与 `actions`：与 {@link SessionFailureRecord} 同义。
+ *
+ * 错误码与 `message` 都不变，只多了 `data`：不读它的客户端行为一字不差。
+ * @param error - 失败原因（`turn/end` 上的那个，或 `agent/error` 抛出的异常）
+ * @returns 错误的 `data`
+ */
+export function failureErrorData(error: unknown): { failure: { code?: string; category: FailureCategory; actions: FailureAction[] } } {
+  const raw = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+  const code = typeof raw === 'string' && raw !== '' ? raw : undefined
+  const policy = policyOf(code)
+  return {
+    failure: { ...(code === undefined ? {} : { code }), category: policy.category, actions: [...policy.actions] },
+  }
+}
+
 /** 包成 `session_info_update`：AIR 把记录放在它的 `_meta` 里。 */
 export function sessionFailureUpdate(record: SessionFailureRecord): SessionUpdate {
   return { sessionUpdate: 'session_info_update', _meta: airMeta({ sessionFailure: record }) }

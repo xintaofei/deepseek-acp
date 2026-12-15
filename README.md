@@ -63,11 +63,11 @@ humans.
 | Session forks | No | `session/fork`, with separate parent and child logs; forks at a chosen message when the client names one, or at a session cursor (a `cursorId` announced by `cursor_update`) |
 | Mid-turn steering | No | `_session/steering`; a message sent during a turn is taken in at its next step |
 | Session rename | No | `session/set_title`, including sessions that are not open; a renamed session is no longer auto-titled |
-| Editing a sent message | No | `_session/rewind` (AIR `sessionRewind`) rewinds to before that message so it can be resent; the log stays append-only and files are not reverted |
+| Editing a sent message | No | `_session/rewind` rewinds to before that message so it can be resent (every client; advertised as `_meta.rewind` in `initialize`); the log stays append-only and files are not reverted |
 | In-session model switching | No | Model, reasoning level, and file-permission selectors; AIR clients also get recommended values (`recommendedValue`) and the reasoning levels of each model |
 | Slash commands | No | Command catalog; commands do not enter model context |
 | Skills | No | Loaded by the model on demand; user-invocable skills appear in slash completion |
-| Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients; AIR clients get an "Other" box next to each choice question |
+| Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients; each choice question has an optional "Other" box (`<id>_custom`) |
 | MCP servers | No; rejects non-empty values | Per-session mounting, stdio and HTTP, isolated between sessions; a server that fails to start is reported as a failed card and retried in the background, and `/mcp` shows the live status |
 | Predicted next prompt | No | After a turn completes, one extra model call predicts your next message and the client shows it in the empty input box; on by default, see below |
 | Context usage | No | `usage_update` progress indicator |
@@ -97,7 +97,10 @@ get retry messages as separate notices (live only; they are not replayed on load
 declare the JetBrains AIR `sessionFailure` extension get retries, failures, and refusals as
 structured transcript records: one incident updates in place ("retrying" → "failed"), carries
 retry / login / new-session actions, and is replayed on load. A failed turn then ends with
-`end_turn` plus the record instead of a JSON-RPC error.
+`end_turn` plus the record instead of a JSON-RPC error. For every other client a failed turn is a
+JSON-RPC error whose `data.failure` carries the upstream failure `code` (for example `ACCOUNT_QUOTA`,
+`RATE_LIMIT`, `AUTH`) together with the same `category` and `actions`, so clients can classify it
+without parsing the message.
 
 **Predicted next prompt.** After a turn completes normally, the agent asks the model once more for
 the message you are most likely to send next, and the client offers it in the empty input box. You

@@ -67,8 +67,10 @@ describe('TC-ELI-01 问题 → 表单', () => {
       { const: 'Redis', title: 'Redis', description: '要额外部署' },
       { const: '内存', title: '内存', description: '重启即失效' },
     ])
-    // 全部必填：可选字段会让用户提交一个空表单，调用方只能再问一遍。
-    expect(schemaOf(request).required).toEqual(['q1'])
+    // 选项题旁边有「其他」框（0.15.0 起对所有客户端），只填「其他」也是一个答案，
+    // 所以它不必填；没有「其他」框的题仍然必填，见 TC-ELI-05。
+    expect(Object.keys(schemaOf(request).properties ?? {})).toEqual(['q1', 'q1_custom'])
+    expect(schemaOf(request).required).toEqual([])
   })
 
   it('多选题给数组，无选项题给自由文本', () => {
@@ -276,7 +278,7 @@ describe('TC-ELI-04 计划评审（exit_plan_mode）走的是同一条链', () =
   }, 30_000)
 })
 
-describe('TC-ELI-05 AIR 的「其他」框', () => {
+describe('TC-ELI-05 「其他」框（0.15.0 起不分客户端）', () => {
   const single: AskUserQuestionItem = {
     id: 'cache',
     question: '用哪种缓存？',
@@ -300,15 +302,8 @@ describe('TC-ELI-05 AIR 的「其他」框', () => {
     jetbrains: { air: { version: 1, customAnswer: { questionId, isCustomAnswer: true } } },
   })
 
-  it('不是 AIR：表单不变，没有「其他」框', () => {
-    const request = toElicitation(SESSION, [single, multi])
-    expect(Object.keys(schemaOf(request).properties ?? {})).toEqual(['cache', 'feat'])
-    expect(schemaOf(request).required).toEqual(['cache', 'feat'])
-    expect(request._meta).toBeUndefined()
-  })
-
-  it('AIR：只有不带呈现意图的选项题有，紧跟在它那道题后面；有框的题不再必填', () => {
-    const request = toElicitation(SESSION, [single, free, multi, review], true)
+  it('不分客户端：只有不带呈现意图的选项题有，紧跟在它那道题后面；有框的题不再必填', () => {
+    const request = toElicitation(SESSION, [single, free, multi, review])
     const schema = schemaOf(request)
     expect(Object.keys(schema.properties ?? {})).toEqual(['cache', 'cache_custom', 'why', 'feat', 'feat_custom', 'plan'])
     expect(schema.required).toEqual(['why', 'plan'])
@@ -319,7 +314,7 @@ describe('TC-ELI-05 AIR 的「其他」框', () => {
 
   it('字段键与别的问题 id 撞了就往后让', () => {
     const clash: AskUserQuestionItem = { ...single, id: 'cache_custom' }
-    const request = toElicitation(SESSION, [single, clash], true)
+    const request = toElicitation(SESSION, [single, clash])
     expect(Object.keys(schemaOf(request).properties ?? {})).toEqual([
       'cache',
       'cache_custom_',
@@ -329,7 +324,7 @@ describe('TC-ELI-05 AIR 的「其他」框', () => {
     const answer = toAnswer([single, clash], {
       action: 'accept',
       content: { cache: 'Redis', cache_custom_: '一', cache_custom: '内存', cache_custom_custom: '二' },
-    }, true)
+    })
     expect(answer.answers).toEqual([
       { id: 'cache', selected: ['Redis'], custom: '一' },
       { id: 'cache_custom', selected: ['内存'], custom: '二' },
@@ -338,26 +333,21 @@ describe('TC-ELI-05 AIR 的「其他」框', () => {
 
   it('答案：单选只填「其他」、单选加补充、多选加一项；空白当没填', () => {
     const items = [single, multi]
-    expect(toAnswer(items, { action: 'accept', content: { cache_custom: 'SQLite' } }, true).answers).toEqual([
+    expect(toAnswer(items, { action: 'accept', content: { cache_custom: 'SQLite' } }).answers).toEqual([
       { id: 'cache', selected: [], custom: 'SQLite' },
     ])
     expect(
-      toAnswer(items, { action: 'accept', content: { cache: 'Redis', cache_custom: '用集群版' } }, true).answers,
+      toAnswer(items, { action: 'accept', content: { cache: 'Redis', cache_custom: '用集群版' } }).answers,
     ).toEqual([{ id: 'cache', selected: ['Redis'], custom: '用集群版' }])
     expect(
-      toAnswer(items, { action: 'accept', content: { feat: ['A'], feat_custom: 'C' } }, true).answers,
+      toAnswer(items, { action: 'accept', content: { feat: ['A'], feat_custom: 'C' } }).answers,
     ).toEqual([{ id: 'feat', selected: ['A'], custom: 'C' }])
-    const blank = toAnswer(items, { action: 'accept', content: { cache: 'Redis', cache_custom: '  ' } }, true)
+    const blank = toAnswer(items, { action: 'accept', content: { cache: 'Redis', cache_custom: '  ' } })
     expect(blank.answers).toEqual([{ id: 'cache', selected: ['Redis'] }])
   })
 
-  it('不是 AIR 时不读那个键——没发出去的框，回来的值不算数', () => {
-    const answer = toAnswer([single], { action: 'accept', content: { cache: 'Redis', cache_custom: '用集群版' } })
-    expect(answer.answers).toEqual([{ id: 'cache', selected: ['Redis'] }])
-  })
-
-  it('端到端：AIR 客户端只填「其他」，文字回到工具结果里', async () => {
-    const h = await createHarness({ questions: true, clientMeta: { jetbrains: { air: { version: 1, capabilities: [] } } } })
+  it('端到端：不是 AIR 的客户端也有「其他」框，只填它，文字回到工具结果里', async () => {
+    const h = await createHarness({ questions: true })
     h.setElicitationResponder(() => ({ action: 'accept', content: { pick_custom: '用 SQLite 就够了' } }))
     const sessionId = await askThroughModel(h, [
       { id: 'pick', question: '用哪种缓存？', options: [{ label: 'Redis' }, { label: '内存' }] },

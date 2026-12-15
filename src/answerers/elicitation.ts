@@ -36,8 +36,11 @@ import { airMeta } from '../protocol/air.js'
 const LEGACY_CUSTOM_ANSWER_KEY = '_askUserQuestionCustomAnswer'
 
 /**
- * AIR 客户端的「其他」字段：每道选项题旁边一个可选的自由文本框，键是
- * 问题 id → 字段键。
+ * 「其他」字段：每道选项题旁边一个可选的自由文本框，键是问题 id → 字段键。
+ *
+ * 对**所有**支持表单的客户端都给（0.15.0 起；之前只给 AIR 客户端）：它就是表单里
+ * 一个普通的可选字符串字段，不认得下面 `_meta` 标记的客户端照样能渲染、能回填。
+ * `<id>_custom` 这个键名与 OpenCode 2 的同一约定一致，客户端可以按名字配对。
  *
  * 只给**选项题**：自由文本题本来就是自由文本。也不给带呈现意图的题——计划评审
  * 与授权都是固定动作的决策（`approval` 明说没有自由文本；`plan-review` 用
@@ -126,12 +129,8 @@ function propertyFor(item: AskUserQuestionItem, questionInMessage: boolean): Eli
  * @param items - 待问的问题
  * @returns ACP 征询请求
  */
-export function toElicitation(
-  sessionId: SessionId,
-  items: readonly AskUserQuestionItem[],
-  air = false,
-): CreateElicitationRequest {
-  const custom = air ? customAnswerFields(items) : new Map<string, string>()
+export function toElicitation(sessionId: SessionId, items: readonly AskUserQuestionItem[]): CreateElicitationRequest {
+  const custom = customAnswerFields(items)
   const properties: Record<string, ElicitationPropertySchema> = {}
   for (const item of items) {
     properties[item.id] = propertyFor(item, items.length === 1)
@@ -204,7 +203,6 @@ function otherText(value: unknown): string | undefined {
 export function toAnswer(
   items: readonly AskUserQuestionItem[],
   response: CreateElicitationResponse,
-  air = false,
 ): AskUserQuestionAnswer {
   // `decline` 与 `cancel` 都是「没有作出决定」。统一成 `ASK_CANCELLED`：上游
   // 认这个 code —— plan mode 据此把「用户想改说别的」翻成一条让模型留在计划
@@ -218,7 +216,7 @@ export function toAnswer(
 
   const content: Record<string, unknown> = { ...(response.content ?? {}) }
   // 与发出时同一份字段表：键是按问题算出来的，两边各算一遍结果相同。
-  const custom = air ? customAnswerFields(items) : new Map<string, string>()
+  const custom = customAnswerFields(items)
   const answers = items.flatMap((item) => {
     const key = custom.get(item.id)
     const answer = answerItem(item, content[item.id], key === undefined ? undefined : otherText(content[key]))
@@ -241,8 +239,6 @@ export interface ElicitationDeps {
   ) => Promise<CreateElicitationResponse>
   /** 提问方 agent → ACP 会话 id；不属于本 bridge 时返回 undefined */
   readonly sessionOf: (agent: unknown) => SessionId | undefined
-  /** 客户端是不是 AIR：是的话选项题旁边多一个「其他」框（见 {@link customAnswerFields}） */
-  readonly air?: boolean
 }
 
 /**
@@ -270,12 +266,12 @@ export async function askViaElicitation(
   let response: CreateElicitationResponse
   try {
     response = await createElicitation(
-      toElicitation(sessionId, request.questions, deps.air === true),
+      toElicitation(sessionId, request.questions),
       request.signal === undefined ? {} : { cancellationSignal: request.signal },
     )
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error)
     throw new UserQuestionError(`the elicitation request failed: ${detail}`, 'REQUEST_FAILED')
   }
-  return toAnswer(request.questions, response, deps.air === true)
+  return toAnswer(request.questions, response)
 }
