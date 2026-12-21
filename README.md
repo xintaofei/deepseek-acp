@@ -64,7 +64,7 @@ humans.
 | Mid-turn steering | No | `_session/steering`; a message sent during a turn is taken in at its next step |
 | Session rename | No | `session/set_title`, including sessions that are not open; a renamed session is no longer auto-titled |
 | Editing a sent message | No | `_session/rewind` rewinds to before that message so it can be resent (every client; advertised as `_meta.rewind` in `initialize`); the log stays append-only and files are not reverted |
-| In-session model switching | No | Model, reasoning level, and file-permission selectors; AIR clients also get recommended values (`recommendedValue`) and the reasoning levels of each model |
+| In-session model switching | No | Model, reasoning level, and file-permission selectors; `session/options` reports them before a session exists, and `session/new` / `load` / `resume` / `fork` accept initial values; AIR clients also get recommended values (`recommendedValue`) and the reasoning levels of each model |
 | Slash commands | No | Command catalog; commands do not enter model context |
 | Skills | No | Loaded by the model on demand; user-invocable skills appear in slash completion |
 | Model-to-user questions | No | Form elicitation, with a button fallback for unsupported clients; each choice question has an optional "Other" box (`<id>_custom`) |
@@ -98,9 +98,29 @@ declare the JetBrains AIR `sessionFailure` extension get retries, failures, and 
 structured transcript records: one incident updates in place ("retrying" → "failed"), carries
 retry / login / new-session actions, and is replayed on load. A failed turn then ends with
 `end_turn` plus the record instead of a JSON-RPC error. For every other client a failed turn is a
-JSON-RPC error whose `data.failure` carries the upstream failure `code` (for example `ACCOUNT_QUOTA`,
+JSON-RPC error with a standard ACP code:
+
+| Failure | Code |
+|---|---|
+| Missing or rejected key (`AUTH`, `MISSING_CREDENTIAL`, …) | `-32000` Authentication required |
+| Balance or quota used up (`QUOTA`, `ACCOUNT_QUOTA`) | `-32003` Quota exceeded; `data.resetsAt` (ISO 8601) when the provider says when it resets |
+| Server overloaded (HTTP 503 / 529, `overloaded_error`) | `-32004` Overloaded |
+| Anything else, including rate limiting (`RATE_LIMIT`) | `-32603` Internal error |
+
+Every code carries `data.failure` with the upstream failure `code` (for example `ACCOUNT_QUOTA`,
 `RATE_LIMIT`, `AUTH`) together with the same `category` and `actions`, so clients can classify it
-without parsing the message.
+without parsing the message. Rate limiting is not reported as `-32003`: it clears by itself and is
+not an exhausted account.
+
+**Options before a session exists.** `session/options` (advertised as
+`sessionCapabilities.options`) returns the model, reasoning level, file-permission, and mode
+selectors a new session would start with, with the deployment defaults as current values. With a
+`sessionId` it returns what `session/load` / `session/resume` would restore for that session. It
+never opens a session or sends an update. The values the user picks can be sent as `configOptions`
+on `session/new`, `session/load`, `session/resume`, and `session/fork`: they are applied in order,
+as if set with `session/set_config_option` right after setup; entries the session does not accept
+at that point are ignored, and the response shows the values that took effect. Only a repeated
+`configId` is rejected (`-32602`).
 
 **Predicted next prompt.** After a turn completes normally, the agent asks the model once more for
 the message you are most likely to send next, and the client offers it in the empty input box. You
@@ -232,9 +252,17 @@ the key in the editor configuration has no effect; run `--setup` again instead, 
 and differ, the agent writes one line to stderr at startup saying which one it uses; neither value
 is printed. `.env` files are not read.
 
-Advertising this method does **not** block session creation. This project never returns
-`auth_required`; without a key, the first turn still fails with `MISSING_CREDENTIAL`. Terminal Auth
-simply gives clients a login entry point.
+Advertising this method does **not** block session creation. Without a key, sessions still open
+and the first turn fails with `-32000` (Authentication required, `data.failure.code` is
+`MISSING_CREDENTIAL`). Terminal Auth simply gives clients a login entry point.
+
+To find out beforehand, clients call **`auth/status`** (advertised as `agentCapabilities.auth.status`).
+It only checks whether `DEEPSEEK_API_KEY` is configured, without reading the key or sending a
+request: `authenticated` with one display-only account (label `DeepSeek API Key` and where the key
+comes from, never any part of the key), or `unauthenticated`. When the deployment route is not the
+official DeepSeek route (`DEEPSEEK_ACP_PROVIDER`), the answer is `unknown`. No `auth/status_update`
+is sent: `--setup` runs in another process and the client reconnects afterwards, so the running
+process never sees the login happen.
 
 ### Zed
 

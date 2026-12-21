@@ -19,19 +19,20 @@
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { OFFICIAL_CREDENTIAL_REF } from '../config/official-route.js'
 
 /**
  * 凭据引用名。
  *
  * 与 `dsh-llm-deepseek` 的 `apiKeyEnv` 默认值同名——适配器每次请求按这个名字解析
  * 凭据，写别的名字等于写进一个没人读的槽位。上游没把那个默认值 export 出来，所以
- * 这里是**第二处字面量**：`boot()` 挂 `LlmDeepSeek` 时没有覆盖 `apiKeyEnv`，两边
- * 因此指的是同一个槽位；哪天要改成可配置的，这两处得一起动。
+ * 这里是**第二处字面量**（收在 `config/official-route.ts`，`auth/status` 查的也是它）：
+ * `boot()` 挂 `LlmDeepSeek` 时没有覆盖 `apiKeyEnv`，两边因此指的是同一个槽位；哪天要
+ * 改成可配置的，这两处得一起动。
  */
-export const CREDENTIAL_REF = credentialRef('DEEPSEEK_API_KEY')
+export const CREDENTIAL_REF = OFFICIAL_CREDENTIAL_REF
 
 /** {@link readSecret} 的输入输出，参数化只为可测。 */
 export interface SecretIo {

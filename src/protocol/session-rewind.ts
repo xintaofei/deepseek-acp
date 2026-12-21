@@ -15,6 +15,13 @@
  * 客户端的用法是先 rewind、成功了再在**同一个会话**上发一个普通的
  * `session/prompt`，内容是改过的那条消息。
  *
+ * **形状一个字都不改**：方法名带下划线、请求只有 `sessionId` 与 `cursorId`、应答只有
+ * `rewound` 与（拒绝时的）`reason`——这是 AIR 定的线上形状，JetBrains 与 Codeg 都照它
+ * 读（Codeg 那边是 `codeg-acp` 的 `rewind.rs`）。SDK 2.15.0 的 schema 里另有一个不带
+ * 下划线的 `session/rewind`（unstable，Session Rewind RFD），语义不同：在跑的回合要先
+ * 取消、应答前必须发 `session_rewound` 更新、能力挂在游标上。这里**不**接它，两个名字
+ * 同时挂着只会让客户端不知道该调哪个。
+ *
  * **对所有客户端开放**（0.15.0 起）：`initialize` 应答顶层 `_meta.rewind.supported`
  * 无条件为 `true`，与 `_meta.steering` 同一个位置、同一种写法。下划线前缀本来就是
  * ACP 扩展方法的约定，不需要先协商 AIR；不打算回退的客户端根本不会调它。

@@ -9,8 +9,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 // `model-selection` 由包根 re-export（`export * from './model-selection.ts'`），
-// 没有 `./model-selection` 子路径导出。
-import { installModelSelection } from '@deepseek-ai/dsh-agent'
+// 没有 `./model-selection` 子路径导出。投影定义是 `inspect` 折落盘日志用的：恢复时
+// `agent.model` 读的就是这个投影，自己另写一套折法迟早与它分叉。
+import { installModelSelection, modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { SANDBOX_MODES, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import {
@@ -36,8 +37,10 @@ import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persis
 import { SessionTitleInvalidError, foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 // 同样是侧效应类型导入：命令面与 plan mode 都是**可选**组合件，只经 `ctx.get`
 // 取用；没有这两行，`get` 的返回值退化成 any，下面的窄化就静默失去类型检查。
+// plan mode 那一行同时带进它的投影定义（纯数据，不依赖服务），`inspect` 折落盘
+// 日志时与模型选择同理用它。
 import type {} from '@deepseek-ai/dsh-commands'
-import type {} from '@deepseek-ai/dsh-plan-mode'
+import { planProjectionDefinition, type PlanUnitState } from '@deepseek-ai/dsh-plan-mode'
 // 技能注册表同样是可选组合件。这一行**不是**纯类型导入：`isUserInvocable` 是个
 // 读 `invocation.userInvocable` 的纯函数谓词，自己判等于把上游的策略规则抄一遍。
 import { isUserInvocable } from '@deepseek-ai/dsh-skill'
@@ -51,6 +54,7 @@ import { isUserInvocable } from '@deepseek-ai/dsh-skill'
 // 一次要 5 秒，静态引用会把这 5 秒加到每一次启动上。改走惰性加载器。
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { ensurePiAi, loadPiAi } from '../composition/pi-ai.js'
+import { OFFICIAL_CREDENTIAL_REF, OFFICIAL_PROVIDER } from '../config/official-route.js'
 import { admitEncodedImages } from '@deepseek-ai/dsh-attachment'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
 import * as FsTool from '@deepseek-ai/dsh-tool-fs'
@@ -69,7 +73,9 @@ import {
 } from '../session/rewind.js'
 import type {
   AgentHandle,
+  AuthPlane,
   CommandPlane,
+  ControlValues,
   EncodedImage,
   HarnessPort,
   ImagePlane,
@@ -79,6 +85,7 @@ import type {
   SessionCatalog,
   SessionControls,
   SessionPresence,
+  SessionSettings,
   SessionSummary,
   SamplePlane,
   SkillPlane,
@@ -194,6 +201,23 @@ async function readStored(
     return { meta: handle.header, events }
   } finally {
     await handle.close()
+  }
+}
+
+/**
+ * 一组定值的 {@link ControlValues}：`inspect` 交出去的是读出来那一刻的设置，不是活的控制面。
+ * @param selection - 模型选择；没有时 undefined（与 `agent.model.current()` 同义）
+ * @param sandbox - 有效沙箱模式；没挂 sandboxPolicy 时 undefined
+ */
+function fixedControls(
+  selection: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | undefined,
+  sandbox: string | undefined,
+): ControlValues {
+  return {
+    model: () => selection?.model,
+    provider: () => selection?.provider,
+    reasoningEffort: () => selection?.reasoningEffort,
+    sandboxMode: () => sandbox,
   }
 }
 
@@ -912,6 +936,26 @@ export function createInProcessPort(ctx: Context): HarnessPort {
           },
         }
 
+  // ── 凭据状态（`auth/status`）────────────────────────────────────────
+  //
+  // 组合没挂凭据服务时整面缺席，能力位随之不声明。只问 `describe`：它给的是「配没
+  // 配、哪一层给的」，从不带值——`resolve` 会把 key 拿到手里，这里用不着。
+  const credentialService = ctx.get('credentials')
+  const auth: AuthPlane | undefined =
+    credentialService === undefined
+      ? undefined
+      : {
+          async credential(provider: string | undefined) {
+            // 只认官方路由：别的路由（`providers/set` 配的 pi-ai 路由）各有各的引用名与
+            // 登录方式，答不准就答「不知道」，不拿 DeepSeek 的 key 去冒充它们的。
+            if (provider !== OFFICIAL_PROVIDER) return undefined
+            const info = await credentialService.describe(OFFICIAL_CREDENTIAL_REF)
+            return info.source === undefined
+              ? { configured: info.configured }
+              : { configured: info.configured, source: info.source }
+          },
+        }
+
   // ── 一次性取样（预测下一条输入）────────────────────────────────────
   const sampler: SamplePlane | undefined =
     ctx.get('llm') === undefined
@@ -954,8 +998,13 @@ export function createInProcessPort(ctx: Context): HarnessPort {
     images,
     titles,
     sampler,
+    auth,
     modes,
     sandboxModes: ctx.get('sandboxPolicy') === undefined ? [] : SANDBOX_MODES,
+    defaultSandboxMode() {
+      // 与 `controlsFor` 的 `sandboxMode` 同一个来源：新会话没有覆盖，有效模式就是部署默认。
+      return ctx.get('sandboxPolicy')?.defaultMode
+    },
     listProviders() {
       const llm = ctx.get('llm')
       if (llm === undefined) return []
@@ -1102,6 +1151,60 @@ export function createInProcessPort(ctx: Context): HarnessPort {
       },
       hasLive(sessionId: SessionId): boolean {
         return agents.get(sessionId) !== undefined
+      },
+      async inspect({ sessionId, provider, model }): Promise<SessionSettings | undefined> {
+        const policy = ctx.get('sandboxPolicy')
+        const live = agents.get(sessionId)
+        if (live !== undefined) {
+          // 开着的会话（哪条连接上都算）读活状态：与 `set_config_option` 的应答、
+          // `modes.get` 同一个来源。
+          const plan = planMode?.get(live)
+          return {
+            cwd: live.session.header.cwd,
+            controls: fixedControls(
+              live.model.current(),
+              policy === undefined ? undefined : (policy.overrideOf(live.session) ?? policy.defaultMode),
+            ),
+            plan: plan === undefined ? undefined : { active: plan.active, pending: plan.pending },
+          }
+        }
+        if (persistence === undefined) return undefined
+        // 只读句柄：不取写所有权，也就不会把别的连接正要恢复它的那次挤掉。
+        let stored: Awaited<ReturnType<typeof readStored>>
+        try {
+          stored = await readStored(persistence, sessionId)
+        } catch (error: unknown) {
+          // 只有「确实没有」才答不存在（`-32002`）；损坏之类的原样抛，理由见 `presence`。
+          if (error instanceof SessionPersistenceNotFoundError) return undefined
+          throw error
+        }
+        // 与恢复时上游的投影同一套折法：模型选择与 plan 直接用它们的投影定义，沙箱
+        // 覆盖是最后一条 `sandbox/mode`（`overrideOf` 读的那个投影就是这么折的）。
+        // 继承前缀长度传 0：两个投影都不看它，而 fork 的种子本来就在这份日志里。
+        let selection = modelSelectionProjectionDefinition.init(stored.meta, SessionLogOffset(0))
+        let plan: PlanUnitState = planProjectionDefinition.init()
+        let override: string | undefined
+        for (const event of stored.events) {
+          selection = modelSelectionProjectionDefinition.apply(selection, event)
+          plan = planProjectionDefinition.apply(plan, event)
+          if (event.type === 'sandbox/mode') override = event.data.mode
+        }
+        // 日志里没有选择记录时，恢复出来的 `agent.model` 退回建 agent 时给的路由
+        // （`AgentModel.current()` 的回落）：两样都给了才算。
+        const fallback =
+          provider !== undefined && provider !== '' && model !== undefined && model !== ''
+            ? { provider, model }
+            : undefined
+        return {
+          cwd: stored.meta.cwd,
+          controls: fixedControls(
+            selection.pending ?? selection.lastUsed ?? fallback,
+            policy === undefined ? undefined : (override ?? policy.defaultMode),
+          ),
+          // 待生效的 plan 选择只在内存里（plan-mode 的 `pendingIntents`），恢复出来的
+          // 会话没有它。
+          plan: planMode === undefined ? undefined : { active: plan.active, pending: undefined },
+        }
       },
       withLock<T>(sessionId: SessionId, task: () => Promise<T>): Promise<T> {
         const key: unknown = persistence?.identity ?? agents

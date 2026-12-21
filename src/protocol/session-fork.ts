@@ -36,7 +36,7 @@ import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { mcpStartupReports, mcpViews } from './mcp-status.js'
 import { promptSuggestionsFor } from './prompt-suggestions.js'
-import { optionsFor } from './session-config.js'
+import { applyInitialOptions, initialOptions, optionsFor } from './session-config.js'
 import { rethrowMissingSession } from './session-missing.js'
 
 /**
@@ -71,6 +71,8 @@ export async function handleForkSession(
   if (params.additionalDirectories !== undefined && params.additionalDirectories.length > 0) {
     throw invalidParams('additionalDirectories is not supported')
   }
+  // 初始配置值的重复 `configId` 同样在建任何东西之前拒掉。
+  const initial = initialOptions(params.configOptions)
   // 在建任何东西之前读：这一步只会因为「块的字段坏了」失败，那时应该原地抛，
   // 而不是先造出半个子会话再回滚。缺席就是 undefined，走原来的尾部 fork。
   const forkPoint = readForkPoint(params._meta)
@@ -151,6 +153,9 @@ export async function handleForkSession(
   const stream = new AssistantStreamRelay()
   const record = { acpSessionId: sessionId, seq, handle, cwd, presenter, stream, failures: new FailureTracker(), cursors: new CursorTracker(), mcp: mcpViews(params.mcpServers ?? [], seq, handle.mcpServers), suggestions: promptSuggestionsFor(bridge, sessionId, handle), inflight: undefined }
   bridge.table.add(record)
+
+  // 初始配置值套在继承来的状态之上：子会话先接过父会话的模型与权限，再按客户端选的改。
+  await applyInitialOptions(bridge, record, initial)
 
   // 与 `session/new` 一样延后到应答之后：子会话 id 是这次应答**首次**告知客户端
   // 的，先发更新的话它收到的是一个还不认识的会话。

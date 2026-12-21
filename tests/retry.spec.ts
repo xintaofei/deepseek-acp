@@ -108,25 +108,31 @@ describe('TC-RETRY-02 不该重试的失败', () => {
     h.disposeBridge()
   }, 30_000)
 
-  it('失败的 prompt 错误带结构化 data：失败码、大类、恢复动作（不读文字也能分类）', async () => {
+  it('认证失败是 -32000（Authentication required），data 带结构化的失败码、大类、恢复动作', async () => {
     const h = await createHarness({ retry: true })
     const sessionId = await newSession(h)
     h.llm.failNext = [{ code: 'AUTH', status: 401, message: 'Authentication Fails' }]
     await expect(prompt(h, sessionId, '你好')).rejects.toMatchObject({
-      code: -32603,
+      code: -32000,
       data: { failure: { code: 'AUTH', category: 'access', actions: ['login'] } },
     })
     h.disposeBridge()
   }, 30_000)
 
-  it('额度用完：data 的大类是 limit，没有恢复动作（重试只会再计费失败一次）', async () => {
+  it('额度用完是 -32003（Quota exceeded）：大类 limit，没有恢复动作（重试只会再计费失败一次）', async () => {
     const h = await createHarness()
     const sessionId = await newSession(h)
     h.llm.failNext = [{ code: 'ACCOUNT_QUOTA', status: 402, message: 'Insufficient Balance' }]
-    await expect(prompt(h, sessionId, '你好')).rejects.toMatchObject({
-      code: -32603,
+    const error: unknown = await prompt(h, sessionId, '你好').then(
+      () => undefined,
+      (e: unknown) => e,
+    )
+    expect(error).toMatchObject({
+      code: -32003,
       data: { failure: { code: 'ACCOUNT_QUOTA', category: 'limit', actions: [] } },
     })
+    // provider 没给 Retry-After：不编一个恢复时刻出来。
+    expect((error as { data: Record<string, unknown> }).data).not.toHaveProperty('resetsAt')
     h.disposeBridge()
   }, 30_000)
 

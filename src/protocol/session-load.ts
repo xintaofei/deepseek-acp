@@ -8,7 +8,12 @@
  */
 
 import { isAbsolute } from 'node:path'
-import type { LoadSessionRequest, LoadSessionResponse, SessionUpdate } from '@agentclientprotocol/sdk/unstable'
+import type {
+  InitialSessionConfigOption,
+  LoadSessionRequest,
+  LoadSessionResponse,
+  SessionUpdate,
+} from '@agentclientprotocol/sdk/unstable'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError, methodNotFound } from '../codec/errors.js'
@@ -26,7 +31,7 @@ import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { mcpStartupReports, mcpViews } from './mcp-status.js'
 import { promptSuggestionsFor } from './prompt-suggestions.js'
-import { optionsFor } from './session-config.js'
+import { applyInitialOptions, initialOptions, optionsFor } from './session-config.js'
 import { replayCursorUpdate } from './session-cursors.js'
 import { rethrowMissingSession } from './session-missing.js'
 
@@ -36,14 +41,17 @@ import { rethrowMissingSession } from './session-missing.js'
  * 与 `session/new` 同样的 cwd / MCP 约束，另加一条：请求里的 `cwd` 必须与
  * 日志里记着的一致。工作区是不可变会话元数据，允许它变意味着可以把 A 项目
  * 的历史恢复进 B 项目的工作区——模型会拿着 A 的文件路径去改 B 的文件。
+ * @returns 查过的初始配置值，恢复之后再套
  */
-export function validateRestore(params: RestoreParams): void {
+export function validateRestore(params: RestoreParams): readonly InitialSessionConfigOption[] {
   if (!isAbsolute(params.cwd)) {
     throw invalidParams(`cwd must be an absolute path: ${params.cwd}`)
   }
   if (params.additionalDirectories !== undefined && params.additionalDirectories.length > 0) {
     throw invalidParams('additionalDirectories is not supported')
   }
+  // 初始配置值里重复的 `configId`：恢复之前拒掉，不留一个已发布的 agent。
+  return initialOptions(params.configOptions)
 }
 
 /** `session/load` 与 `session/resume` 共用的请求形状。 */
@@ -52,6 +60,8 @@ export interface RestoreParams {
   readonly cwd: string
   readonly additionalDirectories?: readonly string[] | undefined
   readonly mcpServers?: LoadSessionRequest['mcpServers']
+  /** 初始配置值（`sessionCapabilities.options`），恢复之后套上 */
+  readonly configOptions?: readonly InitialSessionConfigOption[] | undefined
 }
 
 /**
@@ -174,7 +184,7 @@ export async function handleLoadSession(
     // `loadSession`），但客户端可以无视能力声明直接调。
     throw methodNotFound('session/load requires a session-persistence backend')
   }
-  validateRestore(params)
+  const initial = validateRestore(params)
 
   const sessionId = params.sessionId as SessionId
   // 读历史、恢复、发完重放，全程持会话锁。`session/set_title` 也拿这把锁：
@@ -182,6 +192,10 @@ export async function handleLoadSession(
   //  - 恢复完就放锁的话，改名走「开着的」那条路，它的实时标题更新抢在重放之前到达，
   //    客户端最后显示的反而是重放里的旧标题。
   const record = await bridge.withSessionLock(sessionId, () => loadLocked(bridge, params, catalog, sessionId))
+
+  // 初始配置值套在**恢复出来的**状态之上，等于恢复之后逐条 `set_config_option`。
+  // 重放已经发完：这几项的结果只随应答回去，不另发更新。
+  await applyInitialOptions(bridge, record, initial)
 
   // 沙箱模式与 plan 状态都写在会话日志里，因此这里读到的是**恢复出来的**那个
   // 状态，而不是部署默认——恢复一个当初放宽过权限的会话，控件要如实显示放宽

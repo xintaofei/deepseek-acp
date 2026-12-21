@@ -25,6 +25,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-llm-retry'
+import { AUTH_REQUIRED, INTERNAL_ERROR, OVERLOADED, QUOTA_EXCEEDED, type TurnFailureCode } from '../codec/errors.js'
 import { airMeta } from '../protocol/air.js'
 import { REFUSAL_ADVICE, refusalExplanation } from './refusal-notice.js'
 import { retryNoticeParts } from './retry-notice.js'
@@ -97,8 +98,13 @@ function titled(title: string, details: string | undefined): { title: string; de
   return { title: head, details: details === undefined ? trimmed : `${trimmed}\n\n${details}` }
 }
 
+/** 结构化的失败事实，见 {@link failureErrorData}。 */
+export interface FailureErrorData {
+  readonly failure: { code?: string; category: FailureCategory; actions: FailureAction[] }
+}
+
 /**
- * 失败的 `session/prompt` 应答所带的 JSON-RPC 错误 `data`（0.15.0 起）。
+ * 失败的 `session/prompt` 应答所带的 JSON-RPC 错误 `data.failure`。
  *
  * 不认得 AIR `sessionFailure` 的客户端拿到的失败一直是一个 JSON-RPC 错误，之前只有
  * 一句 `turn failed: …`，客户端要分辨「额度用完」「要重新登录」「请求不对」只能去
@@ -112,17 +118,91 @@ function titled(title: string, details: string | undefined): { title: string; de
  *   `CONTEXT_WINDOW_EXCEEDED` …）；上游没给时缺席。
  * - `category` 与 `actions`：与 {@link SessionFailureRecord} 同义。
  *
- * 错误码与 `message` 都不变，只多了 `data`：不读它的客户端行为一字不差。
+ * 错误码怎么选见 {@link failureError}；`failure` 在每一种码上都在。
  * @param error - 失败原因（`turn/end` 上的那个，或 `agent/error` 抛出的异常）
  * @returns 错误的 `data`
  */
-export function failureErrorData(error: unknown): { failure: { code?: string; category: FailureCategory; actions: FailureAction[] } } {
-  const raw = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
-  const code = typeof raw === 'string' && raw !== '' ? raw : undefined
+export function failureErrorData(error: unknown): FailureErrorData {
+  const { code } = failureFacts(error)
   const policy = policyOf(code)
   return {
     failure: { ...(code === undefined ? {} : { code }), category: policy.category, actions: [...policy.actions] },
   }
+}
+
+/**
+ * 从失败原因里取出选错误码要用的几项。
+ *
+ * 两种来路形状不同：`turn/end` 上的是平铺的 `LlmFailure`（`code` / `status` /
+ * `providerRetryAfterMs`），`agent/error` 抛出的 `LlmError` 把同一份事实放在
+ * `.failure` 上（`.code` 也在它自己身上）。自己身上的优先，没有再看 `.failure`。
+ * 都是外来值，逐项核类型。
+ */
+function failureFacts(error: unknown): { code?: string; status?: number; retryAfterMs?: number; message?: string } {
+  if (typeof error !== 'object' || error === null) return {}
+  const own = error as Record<string, unknown>
+  const nested = own['failure']
+  const inner = typeof nested === 'object' && nested !== null ? (nested as Record<string, unknown>) : {}
+  const pick = (key: string): unknown => own[key] ?? inner[key]
+  const code = pick('code')
+  const status = pick('status')
+  const retryAfter = pick('providerRetryAfterMs')
+  const message = pick('message')
+  return {
+    ...(typeof code === 'string' && code !== '' ? { code } : {}),
+    ...(typeof status === 'number' && Number.isInteger(status) ? { status } : {}),
+    ...(typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterMs: retryAfter } : {}),
+    ...(typeof message === 'string' ? { message } : {}),
+  }
+}
+
+/** 额度用完的失败码：按账号计的用量，不是一会儿就好的限流（`RATE_LIMIT`）。 */
+const QUOTA_CODES: ReadonlySet<string> = new Set(['QUOTA', 'ACCOUNT_QUOTA'])
+
+/** 服务端满载的 HTTP 状态：DeepSeek 的「Server Overloaded」是 503，Anthropic 形状的接口是 529。 */
+const OVERLOADED_STATUSES: ReadonlySet<number> = new Set([503, 529])
+
+/**
+ * 一轮失败该用哪个 ACP 标准错误码，以及错误的 `data`。
+ *
+ * - 凭据类（`access` 大类：`AUTH` / `MISSING_CREDENTIAL` / `INVALID_CREDENTIAL` …）→
+ *   `-32000` Authentication required。客户端据此引导登录。
+ * - 额度用完（`QUOTA` / `ACCOUNT_QUOTA`）→ `-32003` Quota exceeded。provider 给了
+ *   `Retry-After` 时 `data.resetsAt` 是收到失败的时刻加上那段延迟（ISO 8601）；没给就
+ *   不带——编一个时刻出来，客户端会按它去等。
+ * - 服务端满载（HTTP 503 / 529，或流里的 `overloaded_error`，上游把它归进 `SERVER`
+ *   且只留下消息文字）→ `-32004` Overloaded。
+ * - 其余一律 `-32603`。**限流（`RATE_LIMIT`）也在这里**：它不是账号额度，过一会儿就好，
+ *   报成 `-32003` 会让客户端以为额度用完了去换账号。
+ *
+ * 每一种码的 `data` 里都有 `failure`（{@link failureErrorData}），不认得标准码的客户端
+ * 照旧读它。
+ * @param error - 失败原因（`turn/end` 上的那个，或 `agent/error` 抛出的异常）
+ * @param receivedAt - 收到失败的时刻（Unix 毫秒），算 `resetsAt` 用
+ * @returns 错误码与 `data`
+ */
+export function failureError(
+  error: unknown,
+  receivedAt: number = Date.now(),
+): { code: TurnFailureCode; data: FailureErrorData & { resetsAt?: string } } {
+  const facts = failureFacts(error)
+  const data = failureErrorData(error)
+  // 只有表里的凭据码才是 `access`（不认识的码落到 `service`）。
+  if (policyOf(facts.code).category === 'access') return { code: AUTH_REQUIRED, data }
+  if (facts.code !== undefined && QUOTA_CODES.has(facts.code)) {
+    const resetsAt = facts.retryAfterMs === undefined ? undefined : new Date(receivedAt + facts.retryAfterMs)
+    return {
+      code: QUOTA_EXCEEDED,
+      data: resetsAt === undefined || Number.isNaN(resetsAt.getTime()) ? data : { ...data, resetsAt: resetsAt.toISOString() },
+    }
+  }
+  if (
+    (facts.status !== undefined && OVERLOADED_STATUSES.has(facts.status)) ||
+    (facts.code === 'SERVER' && facts.message !== undefined && /\boverloaded\b/i.test(facts.message))
+  ) {
+    return { code: OVERLOADED, data }
+  }
+  return { code: INTERNAL_ERROR, data }
 }
 
 /** 包成 `session_info_update`：AIR 把记录放在它的 `_meta` 里。 */

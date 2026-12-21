@@ -15,14 +15,42 @@ export function internalError(detail: string): RequestError {
   return RequestError.internalError(undefined, detail)
 }
 
+/** `-32000` Authentication required：要先登录（或配好凭据）才能继续。 */
+export const AUTH_REQUIRED = -32000
+
+/** `-32003` Quota exceeded：账号的用量额度用完了；`data.resetsAt` 是额度恢复的时刻。 */
+export const QUOTA_EXCEEDED = -32003
+
+/** `-32004` Overloaded：服务端满载，过一会儿再试。 */
+export const OVERLOADED = -32004
+
+/** `-32603` Internal error：其余失败。 */
+export const INTERNAL_ERROR = -32603
+
+/** 一轮失败时选用的错误码，见 `mapping/session-failure.ts` 的 `failureError`。 */
+export type TurnFailureCode = typeof AUTH_REQUIRED | typeof QUOTA_EXCEEDED | typeof OVERLOADED | typeof INTERNAL_ERROR
+
 /**
- * 一轮以模型失败结束 —— `internalError` 加上结构化的 `data`（见
- * `mapping/session-failure.ts` 的 `failureErrorData`），客户端不用解析文字就能分类。
+ * 一轮以模型失败结束 —— 按失败类别选 ACP 的标准错误码，`data` 里带结构化的
+ * `failure`（见 `mapping/session-failure.ts` 的 `failureError`），客户端不用解析文字
+ * 就能分类。
+ *
+ * 码与消息前缀都照 SDK：`-32000` 用它的 `authRequired`；`-32003` / `-32004` 是
+ * 2.15.0 起 `ErrorCode` 里的标准码，SDK 没有给构造子，只好直接 `new`。
  * @param detail - 可读原因，进 `message`
- * @param data - 错误的 `data`
+ * @param failure - 错误码与 `data`
  */
-export function turnFailedError(detail: string, data: unknown): RequestError {
-  return RequestError.internalError(data, detail)
+export function turnFailedError(detail: string, failure: { code: TurnFailureCode; data: unknown }): RequestError {
+  switch (failure.code) {
+    case AUTH_REQUIRED:
+      return RequestError.authRequired(failure.data, detail)
+    case QUOTA_EXCEEDED:
+      return new RequestError(QUOTA_EXCEEDED, `Quota exceeded: ${detail}`, failure.data)
+    case OVERLOADED:
+      return new RequestError(OVERLOADED, `Overloaded: ${detail}`, failure.data)
+    default:
+      return RequestError.internalError(failure.data, detail)
+  }
 }
 
 /**

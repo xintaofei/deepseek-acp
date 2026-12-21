@@ -5,7 +5,11 @@
 
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import type { NewSessionRequest, NewSessionResponse } from '@agentclientprotocol/sdk/unstable'
+import type {
+  InitialSessionConfigOption,
+  NewSessionRequest,
+  NewSessionResponse,
+} from '@agentclientprotocol/sdk/unstable'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Bridge } from '../bridge.js'
 import { invalidParams, internalError } from '../codec/errors.js'
@@ -18,21 +22,24 @@ import { mountSpecs } from './mcp-params.js'
 import { commandsUpdate } from './session-commands.js'
 import { mcpStartupReports, mcpViews } from './mcp-status.js'
 import { promptSuggestionsFor } from './prompt-suggestions.js'
-import { optionsFor } from './session-config.js'
+import { applyInitialOptions, initialOptions, optionsFor } from './session-config.js'
 
 /**
  * 校验 M1-a 契约之外的会话特性。
  *
  * `cwd` 是会话工作区，同时是 sandbox / shell / fs 的解析根，因此必须是绝对
  * 路径——相对路径会静默跑在启动目录下。
+ * @returns 查过的初始配置值，建好之后再套
  */
-function validate(params: NewSessionRequest): void {
+function validate(params: NewSessionRequest): readonly InitialSessionConfigOption[] {
   if (!isAbsolute(params.cwd)) {
     throw invalidParams(`cwd must be an absolute path: ${params.cwd}`)
   }
   if (params.additionalDirectories !== undefined && params.additionalDirectories.length > 0) {
     throw invalidParams('additionalDirectories is not supported')
   }
+  // 初始配置值里重复的 `configId` 要在建任何东西之前拒掉。
+  return initialOptions(params.configOptions)
 }
 
 /**
@@ -45,7 +52,7 @@ export async function handleNewSession(
   params: NewSessionRequest,
 ): Promise<NewSessionResponse> {
   bridge.assertOpen()
-  validate(params)
+  const initial = validate(params)
 
   const sessionId = SessionId(randomUUID())
   // seq 在翻译 MCP 之前分配：前缀是会话内恒定的隔离标识（详设 §一 C4）。
@@ -89,6 +96,10 @@ export async function handleNewSession(
     inflight: undefined,
   }
   bridge.table.add(record)
+
+  // 客户端在 `session/options` 里选好的初始值：等于建好之后逐条 `set_config_option`，
+  // 结果随下面的 `configOptions` 一起回去。
+  await applyInitialOptions(bridge, record, initial)
 
   // 命令目录只能经 `available_commands_update` 给出（应答里没有这个字段），
   // 而这条更新必须排在应答之后 —— 会话 id 是应答首次告知客户端的。

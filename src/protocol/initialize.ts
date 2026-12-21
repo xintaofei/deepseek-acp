@@ -215,8 +215,13 @@ export function describeClient(params: InitializeRequest): string {
  *
  * `authMethods` 同理**跟着客户端走**（见 {@link clientSupportsTerminalAuth}）：终端
  * 登录是一条 opt-in 的方法类型，没声明的客户端拿到它只会困惑。
+ *
+ * `auth.status`（`auth/status`，见 `auth-status.ts`）跟着凭据服务走：没挂它就答不出
+ * key 配没配。`sessionCapabilities.options`（`session/options` 与建会话时的初始配置值，
+ * 见 `session-options.ts`）无条件声明：它只读配置项，与组合无关。
  * @param options.persistent - 组合是否挂了持久化后端
  * @param options.terminalAuth - 客户端是否认得终端登录
+ * @param options.authStatus - 组合是否挂了凭据服务（`auth/status` 答得出来）
  * @param options.airCapabilities - 双方都支持的 AIR 扩展（见 `src/protocol/air.ts`）
  * @returns 本 bridge 的 initialize 应答
  */
@@ -227,6 +232,7 @@ export function handleInitialize(
     providers?: boolean
     image?: boolean
     title?: boolean
+    authStatus?: boolean
     airCapabilities?: readonly string[]
   } = {
     persistent: false,
@@ -273,18 +279,25 @@ export function handleInitialize(
       sessionCapabilities: {
         close: {},
         fork: {},
+        // `session/options`，同时宣告建会话请求收 `configOptions` 初始值（new / load /
+        // resume / fork 四条都收）。
+        options: {},
         ...(options.persistent ? { list: {}, resume: {} } : {}),
         // 跟着标题服务走：没挂它就没有地方存标题。
         ...(options.title === true ? { title: {} } : {}),
       },
+      // `{}` 同时表示「会发 `auth/status_update`」的**可能**；本端看不到登录状态的变化
+      // （`--setup` 在另一个进程里），所以实际上不发，见 `auth-status.ts`。
+      ...(options.authStatus === true ? { auth: { status: {} } } : {}),
       // `providers/*` 同样**按组合动态声明**：组合没挂可写的设置服务时整个 plane
       // 缺席，三个方法会拒绝，此时声明它等于让客户端画一个必然报错的配置表单。
       ...(options.providers === true ? { providers: {} } : {}),
       ...(options.persistent ? { loadSession: true } : {}),
     },
-    // 声明了它**不等于**会拦住建会话：本 bridge 从不返回 `auth_required`，缺 Key
-    // 的失败仍旧发生在第一个回合（`MISSING_CREDENTIAL`）。这条只是把「还有一条
-    // 登录路子」告诉认得它的客户端，让它能给出一个入口。
+    // 声明了它**不等于**会拦住建会话：缺 Key 的失败仍旧发生在第一个回合——那一轮的
+    // prompt 以 `-32000`（Authentication required，`data.failure.code` 是
+    // `MISSING_CREDENTIAL`）失败。这条只是把「还有一条登录路子」告诉认得它的客户端，
+    // 让它能给出一个入口；要事先知道缺不缺 key，问 `auth/status`。
     //
     // 不认得的客户端拿到空数组——与本改动之前的行为一字不差，因此不会有回归。
     // `args` 复制一份：`TERMINAL_AUTH` 是 `as const`（readonly），而应答类型要的是

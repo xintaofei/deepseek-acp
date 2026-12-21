@@ -59,6 +59,7 @@ import { mountNativeShell } from '../composition/shell.js'
 import * as acpBridge from '../index.js'
 import { EXTRA_PLUGINS_ENV, mountExtraPlugins, parseExtraPlugins } from './extra-plugins.js'
 import { CREDENTIAL_REF } from './setup.js'
+import { OFFICIAL_PROVIDER } from '../config/official-route.js'
 import { installToolCallStreamGuard } from './tool-call-stream-guard.js'
 import { promptSuggestionsEnabled } from '../protocol/prompt-suggestions.js'
 
@@ -143,7 +144,7 @@ export function sessionListIndexPath(root: string): string {
  * 内置组合的默认 provider 路由 —— 由 `@deepseek-ai/dsh-llm-deepseek` 注册。
  * 换适配器时同时改这里与 {@link boot} 里挂载的插件。
  */
-export const DEFAULT_PROVIDER = 'deepseek-official'
+export const DEFAULT_PROVIDER = OFFICIAL_PROVIDER
 
 /**
  * 默认模型：DeepSeek-V4.1-Flash。

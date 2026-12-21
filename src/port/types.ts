@@ -83,6 +83,24 @@ export interface SessionControls {
   setSandboxMode(mode: string): void
 }
 
+/**
+ * 配置项要读的那几个当前值——{@link SessionControls} 的只读一半。
+ *
+ * 单独成型是为了 `session/options`：它要的是「一条会话开出来会是什么样」，手上
+ * 没有、也不能有一个活会话，只有从部署默认或日志里算出来的这几个值。
+ */
+export type ControlValues = Pick<SessionControls, 'model' | 'provider' | 'reasoningEffort' | 'sandboxMode'>
+
+/** 一条会话此刻的设置，不打开它就能读（`session/options`，见 {@link SessionLifecycle.inspect}）。 */
+export interface SessionSettings {
+  /** 会话的工作区；日志里没记时 undefined */
+  readonly cwd: string | undefined
+  /** 路由、推理档位与沙箱模式 */
+  readonly controls: ControlValues
+  /** plan 状态，与 {@link ModePlane.get} 同形；组合没挂 plan-mode 时 undefined */
+  readonly plan: { readonly active: boolean; readonly pending: boolean | undefined } | undefined
+}
+
 /** 会话生命周期。 */
 export interface SessionLifecycle {
   /**
@@ -185,6 +203,20 @@ export interface SessionLifecycle {
    * 还没有的会话则根本没有物件（上游惰性物化）。只问磁盘会把它们判成不存在。
    */
   hasLive(sessionId: SessionId): boolean
+  /**
+   * 不打开会话，读出 `session/load` / `session/resume` 会把它恢复成什么设置
+   * （`session/options` 带 `sessionId` 时）。
+   *
+   * 开着的会话（任一条连接上）读活状态；没开的从落盘日志折出来，折法与恢复时上游
+   * 的投影相同：模型选择用 `modelSelectionProjectionDefinition`，plan 用
+   * `planProjectionDefinition`，沙箱覆盖取最后一条 `sandbox/mode`。不建 agent、
+   * 不取写所有权、不往日志里写任何东西。
+   * @param options.provider - 部署路由：日志里没有选择记录时，恢复出来用的就是它
+   * @param options.model - 同上
+   * @returns 设置；会话既没开着、也没落盘时 undefined
+   * @throws 日志读不出来（损坏等）
+   */
+  inspect(options: { sessionId: SessionId; provider?: string; model?: string }): Promise<SessionSettings | undefined>
 }
 
 /** 一条持久化会话的元数据摘要。 */
@@ -521,6 +553,19 @@ export interface SamplePlane {
   sample(agent: Agent, instruction: string, signal: AbortSignal): Promise<string | undefined>
 }
 
+/**
+ * 凭据状态（`auth/status`）：只读配置事实，不碰凭据的值。
+ */
+export interface AuthPlane {
+  /**
+   * 某条 provider 路由的凭据配好了没有。
+   * @param provider - 部署路由（新会话走的那条）
+   * @returns `configured` 与提供它的那一层（`file` / `env` …）；这条路由的凭据不归
+   *   本端认识（不是官方路由）时 undefined
+   */
+  credential(provider: string | undefined): Promise<{ readonly configured: boolean; readonly source?: string } | undefined>
+}
+
 /** 协议层可见的全部宿主能力。 */
 export interface HarnessPort {
   readonly sessions: SessionLifecycle
@@ -554,6 +599,8 @@ export interface HarnessPort {
   readonly titles: TitlePlane | undefined
   /** 一次性取样；组合没挂 LLM 运行时时缺席 */
   readonly sampler: SamplePlane | undefined
+  /** 凭据状态（`auth/status`）；组合没挂凭据服务时缺席，能力位随之不声明 */
+  readonly auth: AuthPlane | undefined
   /**
    * 当前注册着适配器的全部 provider 路由。
    *
@@ -583,4 +630,6 @@ export interface HarnessPort {
   ): Promise<{ efforts: readonly { id: string; name: string; description?: string }[]; defaultEffort?: string }>
   /** 部署支持的沙箱模式词表；组合没挂 sandboxPolicy 时为空 */
   readonly sandboxModes: readonly string[]
+  /** 新会话的沙箱模式（部署默认）；组合没挂 sandboxPolicy 时 undefined */
+  defaultSandboxMode(): string | undefined
 }

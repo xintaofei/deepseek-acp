@@ -214,6 +214,33 @@ describe('_session/rewind：拒绝', () => {
     expect(await rewind(h, s, cursorFor(h, s, 'second'))).toEqual({ rewound: true })
   })
 
+  it('线上形状与 AIR 一字不差：请求 {sessionId, cursorId}，应答只有 rewound（拒绝时加 reason）', async () => {
+    // 客户端 SDK 不按 schema 解析扩展方法，所以直接看 agent 写出去的字节：多一个键、
+    // 换一个名，JetBrains 与 Codeg 都会读不到。
+    const { h } = await boot({})
+    const s = await newSession(h)
+    await prompt(h, s, 'first')
+    await prompt(h, s, 'second')
+    const rewindResults = (): Record<string, unknown>[] =>
+      h.wireLog.flatMap((m) => {
+        const result = m['result']
+        return typeof result === 'object' && result !== null && 'rewound' in result
+          ? [result as Record<string, unknown>]
+          : []
+      })
+
+    h.llm.duringTurn = async () => {
+      await rewind(h, s, cursorFor(h, s, 'second'))
+    }
+    await prompt(h, s, 'third')
+    h.llm.duringTurn = undefined
+    expect(await rewind(h, s, cursorFor(h, s, 'second'))).toEqual({ rewound: true })
+    expect(rewindResults()).toEqual([{ rewound: false, reason: 'busy' }, { rewound: true }])
+
+    // 缺 cursorId 不是「退到某个默认位置」，是参数错误。
+    await expect(h.acp.request('_session/rewind', { sessionId: s })).rejects.toMatchObject({ code: -32602 })
+  })
+
   it('cursor 形状不对或认不出：-32602', async () => {
     const { h } = await boot()
     const s = await newSession(h)

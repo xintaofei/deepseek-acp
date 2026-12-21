@@ -57,7 +57,7 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 | 回合中引导 | ✗ | ✅ `_session/steering`，回合进行中补一句，在下一步被吃进去 |
 | 会话改名 | ✗ | ✅ `session/set_title`，没开着的会话也能改；改过之后不再自动生成标题 |
 | 编辑已发消息 | ✗ | ✅ `_session/rewind`，退回到那条消息之前再重发（所有客户端可用，`initialize` 应答里以 `_meta.rewind` 声明）；日志只追加，文件不回退 |
-| 会话内换模型 | ✗ | ✅ 模型、推理档位、文件权限三个选择器；AIR 客户端还能看到推荐值（`recommendedValue`）和每个模型的推理档位 |
+| 会话内换模型 | ✗ | ✅ 模型、推理档位、文件权限三个选择器；建会话之前就能用 `session/options` 拿到，`session/new` / `load` / `resume` / `fork` 收初始值；AIR 客户端还能看到推荐值（`recommendedValue`）和每个模型的推理档位 |
 | slash 命令 | ✗ | ✅ 命令目录，不进模型 |
 | 技能（skills） | ✗ | ✅ 模型按需加载；用户可调用的进斜杠补全 |
 | 模型向你提问 | ✗ | ✅ 表单征询；客户端不支持时降级成按钮；选项题旁边有一个可选的「其他」框（`<id>_custom`） |
@@ -85,8 +85,24 @@ DeepSeek Harness 自带一个 ACP server（`@deepseek-ai/dsh-acp`），但它的
 通知（只在当时出现，恢复会话时不补）。声明了 JetBrains AIR `sessionFailure` 的客户端，重试、失败与
 拒答都是转录里一条结构化记录：同一次事故原地更新（「正在重试」→「失败」），附带重试 / 登录 / 新会话
 等动作，恢复会话时照样出现；失败的一轮以 `end_turn` 加这条记录结束，不再报 JSON-RPC 错误。其余客户端
-拿到的失败仍是 JSON-RPC 错误，`data.failure` 里带上游失败码 `code`（如 `ACCOUNT_QUOTA`、`RATE_LIMIT`、
-`AUTH`）以及同一套 `category` 与 `actions`，不用解析文字就能分类。
+拿到的失败仍是 JSON-RPC 错误，错误码按 ACP 的标准码分：
+
+| 失败 | 错误码 |
+|---|---|
+| 缺 Key 或 Key 被拒（`AUTH`、`MISSING_CREDENTIAL` 等） | `-32000` Authentication required |
+| 余额或额度用完（`QUOTA`、`ACCOUNT_QUOTA`） | `-32003` Quota exceeded；provider 说了何时恢复时带 `data.resetsAt`（ISO 8601） |
+| 服务端满载（HTTP 503 / 529、`overloaded_error`） | `-32004` Overloaded |
+| 其余，包括限流（`RATE_LIMIT`） | `-32603` Internal error |
+
+每一种码的 `data.failure` 里都带上游失败码 `code`（如 `ACCOUNT_QUOTA`、`RATE_LIMIT`、`AUTH`）以及同一套
+`category` 与 `actions`，不用解析文字就能分类。限流不报 `-32003`：它过一会儿自己就好，不是账号额度用完了。
+
+**建会话之前先拿选项。** `session/options`（以 `sessionCapabilities.options` 声明）返回一条新会话开出来时
+的模型、推理档位、文件权限与模式选择器，当前值就是部署默认；带 `sessionId` 时返回 `session/load` /
+`session/resume` 会把那条会话恢复成什么样。它不打开会话，也不发任何更新。用户选好的值可以放进
+`session/new`、`session/load`、`session/resume`、`session/fork` 的 `configOptions`：按顺序套上，等于建好之后
+逐条 `session/set_config_option`；那一刻不收的条目一律忽略，应答里就是实际生效的值。只有同一个 `configId`
+出现两次会被拒（`-32602`）。
 
 **沙箱。** 命令与文件操作同在一道围栏之下（默认 `workspace-write`，可写集是
 `{会话 cwd, 系统临时目录}`），shell 与文件工具共用同一份定义。越界会被拒绝，
@@ -193,8 +209,15 @@ Key 压过环境变量**，包括编辑器传给智能体的 `DEEPSEEK_API_KEY`�
 `DEEPSEEK_API_KEY` 条目删掉，改回用环境变量。两处都有且不一致时，智能体启动时会在 stderr
 提示一行用的是哪一处，不打印任何一边的值。`.env` 文件不读。
 
-声明这条**不代表会拦住建会话**：本项目从不返回 `auth_required`，缺 Key 的失败照旧
-发生在第一个回合（`MISSING_CREDENTIAL`）。它只是给客户端一个登录入口。
+声明这条**不代表会拦住建会话**：缺 Key 时会话照样开得出来，失败发生在第一个回合——那一轮以
+`-32000`（Authentication required，`data.failure.code` 是 `MISSING_CREDENTIAL`）失败。它只是给客户端一个
+登录入口。
+
+想事先知道，客户端可以问 **`auth/status`**（以 `agentCapabilities.auth.status` 声明）。它只查
+`DEEPSEEK_API_KEY` 配没配，不读 Key、不发请求：配了是 `authenticated`，附一条只供显示的账号（标签
+`DeepSeek API Key` 与 Key 从哪来，不含 Key 的任何片段）；没配是 `unauthenticated`。部署路由不是官方路由
+（`DEEPSEEK_ACP_PROVIDER`）时答 `unknown`。不发 `auth/status_update`：`--setup` 在另一个进程里跑，跑完客户端
+会重连，正在跑的进程看不到登录这件事。
 
 ### Zed
 

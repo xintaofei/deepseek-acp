@@ -68,6 +68,14 @@ export function modeActive(id: string): boolean | undefined {
  */
 export function modeStateFor(modes: ModePlane | undefined, agent: Agent): SessionModeState | undefined {
   if (modes === undefined) return undefined
-  const { active, pending } = modes.get(agent)
-  return { availableModes: [...AVAILABLE_MODES], currentModeId: modeId(pending ?? active) }
+  return modeState(modes.get(agent))
+}
+
+/**
+ * plan 状态 → 线上的模式状态。`session/options` 手上没有 agent，状态是算出来的，
+ * 投影规则与 {@link modeStateFor} 共用这一处。
+ * @param state - plan 是否生效、待生效的选择
+ */
+export function modeState(state: { readonly active: boolean; readonly pending: boolean | undefined }): SessionModeState {
+  return { availableModes: [...AVAILABLE_MODES], currentModeId: modeId(state.pending ?? state.active) }
 }

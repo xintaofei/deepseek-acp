@@ -8,7 +8,7 @@
  */
 
 import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable'
-import type { SessionControls } from '../port/types.js'
+import type { ControlValues } from '../port/types.js'
 import { airMeta } from '../protocol/air.js'
 
 /** 模型选择的配置项 id。 */
@@ -174,7 +174,8 @@ export interface AirConfigInputs {
 
 /** 组装配置项所需的会话事实。 */
 export interface ConfigInputs {
-  readonly controls: SessionControls
+  /** 会话的当前值：活会话的控制面，或 `session/options` 算出来的那一组 */
+  readonly controls: ControlValues
   /** 全部可选路由（跨 provider）；少于两条时不 advertise 模型项 */
   readonly routes: readonly RouteChoice[]
   /** 部署支持的沙箱模式；空数组表示没挂 sandboxPolicy */

@@ -28,7 +28,7 @@ import { clientTextReader } from './answerers/fs-read.js'
 import type { Bridge, AcpBridgeConfig } from './bridge.js'
 import { mapEvent } from './mapping/updates.js'
 import { contentRefusal, isContentRefusalError } from './mapping/refusal-notice.js'
-import { failureErrorData } from './mapping/session-failure.js'
+import { failureError } from './mapping/session-failure.js'
 import { createInProcessPort } from './port/in-process.js'
 import { handleCancel } from './protocol/session-cancel.js'
 import { handleCloseSession } from './protocol/session-close.js'
@@ -55,6 +55,8 @@ import {
   handleSetProvider,
 } from './protocol/providers.js'
 import { handleSetConfigOption } from './protocol/session-config.js'
+import { handleSessionOptions } from './protocol/session-options.js'
+import { handleAuthStatus } from './protocol/auth-status.js'
 import { handleSetMode } from './protocol/session-mode.js'
 import { handleNewSession } from './protocol/session-new.js'
 import { handlePrompt } from './protocol/session-prompt.js'
@@ -235,9 +237,11 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     // 内容安全拒答不算失败：说明已经由上面的 `turn/end` 映射写进转录，这一轮按正常
     // 结束等 idle 结算（`end_turn`）。理由见 `mapping/refusal-notice.ts`。
     if (failed !== undefined) {
-      // 模型失败立刻以 prompt 错误浮现；普通结束等 whole-agent idle。
+      // 模型失败立刻以 prompt 错误浮现；普通结束等 whole-agent idle。错误码按失败类别
+      // 选（凭据 `-32000`、额度 `-32003`、满载 `-32004`，其余 `-32603`），见 `failureError`；
+      // 收到失败的时刻取这条事件的时间，`resetsAt` 从它算起。
       record.inflight = undefined
-      inflight.reject(turnFailedError(`turn failed: ${failed.message}`, failureErrorData(failed)))
+      inflight.reject(turnFailedError(`turn failed: ${failed.message}`, failureError(failed, event.time)))
     } else {
       inflight.endReason = event.data.reason
     }
@@ -286,7 +290,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     if (bridge.sessionFailure) return
     record.inflight = undefined
     const detail = error instanceof Error ? error.message : String(error)
-    inflight.reject(turnFailedError(`turn failed: ${detail}`, failureErrorData(error)))
+    inflight.reject(turnFailedError(`turn failed: ${detail}`, failureError(error)))
   })
 
   // ── 审批应答器：dsh 的 approval/request → ACP session/request_permission ──
@@ -375,6 +379,8 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
         providers: port.providers !== undefined,
         image: port.images !== undefined,
         title: port.titles !== undefined,
+        // 同构：答得出 key 配没配，才声明 `auth/status`。
+        authStatus: port.auth !== undefined,
         // 终端登录是 opt-in 的方法类型：只发给声明认得它的客户端，其余照旧拿空
         // 数组。**必须读 `params`**——这是本 handler 里唯一一处「应答内容取决于
         // 请求」的地方，漏掉的表现不是报错，是老客户端收到一个没准备好的变体。
@@ -390,9 +396,11 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
       //
       // 那为什么不干脆报错？因为客户端**可以**把任意 methodId 送进来（老客户端、
       // 或者把 terminal 方法误当成 agent 方法的实现），而这里除了「确认一声」没有
-      // 别的事要做：真正的凭据检查发生在第一个回合，缺 Key 就是 `MISSING_CREDENTIAL`。
-      // 为一个无害的调用返回错误，只会把「能跑」变成「连不上」。
+      // 别的事要做：真正的凭据检查发生在第一个回合，缺 Key 就是 `MISSING_CREDENTIAL`
+      // （那一轮以 `-32000` 失败）。为一个无害的调用返回错误，只会把「能跑」变成「连不上」。
+      // 事先要知道缺不缺 key，客户端问 `auth/status`。
     })
+    .onRequest('auth/status', ({ params }) => handleAuthStatus(bridge, params))
     .onRequest('session/new', ({ params }) => handleNewSession(bridge, params))
     .onRequest('session/load', ({ params }) => handleLoadSession(bridge, params))
     .onRequest('session/list', ({ params }) => handleListSessions(bridge, params))
@@ -400,6 +408,7 @@ export function apply(ctx: Context, config: AcpBridgeConfig & ApplyOptions = {})
     .onRequest('session/resume', ({ params }) => handleResumeSession(bridge, params))
     .onRequest('session/fork', ({ params }) => handleForkSession(bridge, params))
     .onRequest('session/set_title', ({ params }) => handleSetTitle(bridge, params))
+    .onRequest('session/options', ({ params }) => handleSessionOptions(bridge, params))
     .onRequest('providers/list', ({ params }) => handleListProviders(bridge, params))
     .onRequest('providers/set', ({ params }) => handleSetProvider(bridge, params))
     .onRequest('providers/disable', ({ params }) => handleDisableProvider(bridge, params))
