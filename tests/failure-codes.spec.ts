@@ -7,7 +7,8 @@
  * - 凭据（`AUTH` / `MISSING_CREDENTIAL` …）→ `-32000` Authentication required
  * - 额度用完（`QUOTA` / `ACCOUNT_QUOTA`）→ `-32003` Quota exceeded，知道何时恢复就带
  *   `data.resetsAt`
- * - 服务端满载（HTTP 503 / 529、流里的 `overloaded_error`）→ `-32004` Overloaded
+ * - 服务端满载（HTTP 503 / 529，在 `status` 上或只在 `HTTP_<status>` 码里；流里的
+ *   `overloaded_error`）→ `-32004` Overloaded
  *
  * 其余照旧 `-32603`。每一种码的 `data.failure` 都在。限流（`RATE_LIMIT`）**不是**额度：
  * 报成 `-32003` 会让客户端以为额度用完、去换账号——这一条单独钉着。
@@ -100,6 +101,70 @@ describe('TC-FAILCODE-01 选码规则', () => {
     expect(failureError(LlmError.fromFailure({ message: 'busy', code: 'SERVER', status: 529 }), RECEIVED).code).toBe(-32004)
   })
 
+  it('满载的两种形状：只有 status，或只有 HTTP_<status> 码（上游允许 status 缺席）', () => {
+    // 只有 status、没有码：data.failure 里也就没有 code。
+    expect(failureError({ status: 503, message: 'x' }, RECEIVED)).toEqual({
+      code: -32004,
+      data: { failure: { category: 'service', actions: ['retry'] } },
+    })
+    expect(failureError({ status: 529, message: 'x' }, RECEIVED).code).toBe(-32004)
+    // 只有码、没有 status：从码里取状态，码原样留在 data.failure 里。
+    expect(failureError({ code: 'HTTP_503', message: 'x' }, RECEIVED)).toEqual({
+      code: -32004,
+      data: { failure: { code: 'HTTP_503', category: 'service', actions: ['retry'] } },
+    })
+    expect(failureError({ code: 'HTTP_529', message: 'x' }, RECEIVED).code).toBe(-32004)
+    // 别的状态码还是 -32603。
+    expect(failureError({ code: 'HTTP_500', message: 'x' }, RECEIVED).code).toBe(-32603)
+    expect(failureError({ code: 'HTTP_418', message: 'x' }, RECEIVED).code).toBe(-32603)
+  })
+
+  it('status 在且是整数时以它为准；不是整数才看码', () => {
+    expect(failureError({ code: 'HTTP_503', status: 500, message: 'x' }, RECEIVED).code).toBe(-32603)
+    expect(failureError({ code: 'HTTP_500', status: 503, message: 'x' }, RECEIVED).code).toBe(-32004)
+    expect(failureError({ code: 'HTTP_503', status: '503', message: 'x' }, RECEIVED).code).toBe(-32004)
+    expect(failureError({ code: 'HTTP_503', status: 503.5, message: 'x' }, RECEIVED).code).toBe(-32004)
+    expect(failureError({ code: 'X', status: 503.5, message: 'x' }, RECEIVED).code).toBe(-32603)
+  })
+
+  it.each([
+    'HTTP_',
+    'HTTP_-503',
+    'HTTP_+503',
+    'HTTP_503x',
+    'HTTP_5030',
+    'HTTP_0503',
+    'HTTP_503.0',
+    'HTTP_5e2',
+    ' HTTP_503',
+    'HTTP_503 ',
+    'HTTP_503\n',
+    'http_503',
+    'HTTP-503',
+    'HTTP_５０３',
+    'xHTTP_503',
+  ])('码里的状态只认 HTTP_ 后恰好三位数字：%j 不算满载', (code) => {
+    const result = failureError({ code, message: 'x' }, RECEIVED)
+    expect(result.code).toBe(-32603)
+    expect(result.data).toEqual({ failure: { code, category: 'service', actions: ['retry'] } })
+  })
+
+  it('agent/error 抛出的 LlmError：只有 HTTP_<status> 码或只有 status，同样认成满载', () => {
+    // 码在 LlmError 自己身上和 .failure 上，status 两边都没有（provider 列表请求就这么抛）。
+    const codeOnly = new LlmError('https://api.deepseek.com/models answered HTTP 503', 'HTTP_503')
+    expect(codeOnly.failure).not.toHaveProperty('status')
+    expect(failureError(codeOnly, RECEIVED)).toEqual({
+      code: -32004,
+      data: { failure: { code: 'HTTP_503', category: 'service', actions: ['retry'] } },
+    })
+    expect(failureError(LlmError.fromFailure({ message: 'busy', code: 'HTTP_529' }), RECEIVED).code).toBe(-32004)
+    expect(failureError(LlmError.fromFailure({ message: 'teapot', code: 'HTTP_418' }), RECEIVED).code).toBe(-32603)
+    // status 只在 .failure 上：码不带状态也认得。
+    expect(failureError(new LlmError('busy', 'SERVER', { status: 503 }), RECEIVED).code).toBe(-32004)
+    // 两边都有时以 status 为准。
+    expect(failureError(new LlmError('x', 'HTTP_503', { status: 500 }), RECEIVED).code).toBe(-32603)
+  })
+
   it('外来的怪值不当真：不是对象的失败、负的延迟、原型链上的键', () => {
     expect(failureError('boom', RECEIVED)).toEqual({
       code: -32603,
@@ -170,6 +235,15 @@ describe('TC-FAILCODE-03 端到端：失败的 prompt 带着标准码', () => {
     const error = await failedPrompt(h)
     expect(error.code).toBe(-32004)
     expect(error.data?.['failure']).toEqual({ code: 'SERVER', category: 'service', actions: ['retry'] })
+    h.disposeBridge()
+  }, 30_000)
+
+  it('服务端满载只报了 HTTP_529 码、没带 status：同样 -32004', async () => {
+    const h = await createHarness()
+    h.llm.failNext = [{ code: 'HTTP_529', message: 'provider answered HTTP 529' }]
+    const error = await failedPrompt(h)
+    expect(error.code).toBe(-32004)
+    expect(error.data).toEqual({ failure: { code: 'HTTP_529', category: 'service', actions: ['retry'] } })
     h.disposeBridge()
   }, 30_000)
 

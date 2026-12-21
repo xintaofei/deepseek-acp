@@ -137,6 +137,10 @@ export function failureErrorData(error: unknown): FailureErrorData {
  * `providerRetryAfterMs`），`agent/error` 抛出的 `LlmError` 把同一份事实放在
  * `.failure` 上（`.code` 也在它自己身上）。自己身上的优先，没有再看 `.failure`。
  * 都是外来值，逐项核类型。
+ *
+ * HTTP 状态可能只在失败码里：上游允许 `HTTP_<status>` 形状的码、`status` 可缺
+ * （`BuiltinLlmFailureCode`；provider 适配器给没归类的状态就是这么报的）。`status`
+ * 缺席或不是整数时从码里取，见 {@link statusFromCode}。
  */
 function failureFacts(error: unknown): { code?: string; status?: number; retryAfterMs?: number; message?: string } {
   if (typeof error !== 'object' || error === null) return {}
@@ -145,15 +149,27 @@ function failureFacts(error: unknown): { code?: string; status?: number; retryAf
   const inner = typeof nested === 'object' && nested !== null ? (nested as Record<string, unknown>) : {}
   const pick = (key: string): unknown => own[key] ?? inner[key]
   const code = pick('code')
-  const status = pick('status')
+  const rawStatus = pick('status')
+  const status = typeof rawStatus === 'number' && Number.isInteger(rawStatus) ? rawStatus : statusFromCode(code)
   const retryAfter = pick('providerRetryAfterMs')
   const message = pick('message')
   return {
     ...(typeof code === 'string' && code !== '' ? { code } : {}),
-    ...(typeof status === 'number' && Number.isInteger(status) ? { status } : {}),
+    ...(status === undefined ? {} : { status }),
     ...(typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterMs: retryAfter } : {}),
     ...(typeof message === 'string' ? { message } : {}),
   }
+}
+
+/**
+ * `HTTP_503` → `503`。只认 `HTTP_` 后面恰好三位数字；空的、带符号的、带小数的、
+ * 多出字符的（`HTTP_`、`HTTP_-503`、`HTTP_503x`、`HTTP_5030`）一律当没有状态。
+ * @param code - 失败码（外来值）
+ */
+function statusFromCode(code: unknown): number | undefined {
+  if (typeof code !== 'string') return undefined
+  const digits = /^HTTP_(\d{3})$/.exec(code)?.[1]
+  return digits === undefined ? undefined : Number(digits)
 }
 
 /** 额度用完的失败码：按账号计的用量，不是一会儿就好的限流（`RATE_LIMIT`）。 */
@@ -170,8 +186,8 @@ const OVERLOADED_STATUSES: ReadonlySet<number> = new Set([503, 529])
  * - 额度用完（`QUOTA` / `ACCOUNT_QUOTA`）→ `-32003` Quota exceeded。provider 给了
  *   `Retry-After` 时 `data.resetsAt` 是收到失败的时刻加上那段延迟（ISO 8601）；没给就
  *   不带——编一个时刻出来，客户端会按它去等。
- * - 服务端满载（HTTP 503 / 529，或流里的 `overloaded_error`，上游把它归进 `SERVER`
- *   且只留下消息文字）→ `-32004` Overloaded。
+ * - 服务端满载（HTTP 503 / 529：`status` 字段，或只有 `HTTP_503` / `HTTP_529` 这样的码；
+ *   或流里的 `overloaded_error`，上游把它归进 `SERVER` 且只留下消息文字）→ `-32004` Overloaded。
  * - 其余一律 `-32603`。**限流（`RATE_LIMIT`）也在这里**：它不是账号额度，过一会儿就好，
  *   报成 `-32003` 会让客户端以为额度用完了去换账号。
  *
