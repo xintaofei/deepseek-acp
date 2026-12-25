@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.12.1
-        version: 2.12.1(zod@4.6.6)
+        specifier: 2.15.0
+        version: 2.15.0(zod@4.6.6)
       '@deepseek-ai/cordis-plugin-loader':
         specifier: 1.1.0
         version: 1.1.0(@deepseek-ai/cordis@4.1.0)(node-addon-require-builtin@0.1.9)
@@ -258,8 +258,8 @@ importers:
 
 packages:
 
-  '@agentclientprotocol/sdk@2.12.1':
-    resolution: {integrity: sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==}
+  '@agentclientprotocol/sdk@2.15.0':
+    resolution: {integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       zod: ^3.25.76 || ^4.0.0
@@ -2529,7 +2529,7 @@ packages:
 
 snapshots:
 
-  '@agentclientprotocol/sdk@2.12.1(zod@4.6.6)':
+  '@agentclientprotocol/sdk@2.15.0(zod@4.6.6)':
     dependencies:
       zod: 4.6.6
 
